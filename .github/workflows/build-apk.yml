@@ -46,14 +46,49 @@ jobs:
           fi
 
 
-      - name: Restaurar keystore fijo
+      - name: Validar o restaurar debug.keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p android/app
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > android/app/debug.keystore
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-          
+          RESTORED=false
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/secret.keystore 2>/dev/null || true
+            if keytool -list -keystore /tmp/secret.keystore -storepass android >/dev/null 2>&1; then
+              mv /tmp/secret.keystore debug.keystore
+              echo "debug.keystore restaurado desde GitHub Secret."
+              RESTORED=true
+            else
+              echo "AVISO: El secreto DEBUG_KEYSTORE_BASE64 está vacío o no es un keystore válido; se usará debug.keystore.base64 del repositorio."
+              rm -f /tmp/secret.keystore
+            fi
+          fi
+
+          if [ "$RESTORED" = false ] && [ -f "debug.keystore" ]; then
+            if ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              echo "AVISO: debug.keystore del repositorio está dañado; se reemplazará desde debug.keystore.base64."
+              rm -f debug.keystore
+            else
+              RESTORED=true
+            fi
+          fi
+
+          if [ "$RESTORED" = false ] && [ -f "debug.keystore.base64" ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              echo "debug.keystore restaurado desde debug.keystore.base64."
+              RESTORED=true
+            else
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ "$RESTORED" = false ]; then
+            echo "AVISO: Generando debug.keystore temporal (Google Sign-In requiere el SHA-1 registrado)."
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          keytool -list -keystore debug.keystore -storepass android
+
       - name: Compilar APK Debug
         run: |
           if [ -f "./gradlew" ]; then
@@ -68,7 +103,7 @@ jobs:
       - name: Subir APK como artefacto de descarga
         uses: actions/upload-artifact@v6
         with:
-          name: ControlAcceso-APK
+          name: AlbumBajas-APK
           path: "**/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
 

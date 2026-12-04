@@ -673,7 +673,7 @@ fun CreateAlbumDialog(
     ) -> Unit
 ) {
     val todayFormatted = remember {
-        val fmt = SimpleDateFormat("dd 'de' MMMM 'del' yyyy", Locale("es", "CO"))
+        val fmt = SimpleDateFormat("dd 'de' MMMM 'del' yyyy", Locale.forLanguageTag("es-CO"))
         "San Luis Tolima, ${fmt.format(Date())}"
     }
     var entityHeader by remember {

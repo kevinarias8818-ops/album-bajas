@@ -233,7 +233,7 @@ object ExcelXlsxExporter {
         sb.append(stringCell("A1", "RESUMEN DETALLADO DE BAJAS", 1, pool))
         sb.append("""<c r="B1" s="1"/><c r="C1" s="1"/></row>""")
 
-        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "CO")).format(Date())
+        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("es-CO")).format(Date())
         val metaRows = listOf(
             "Acta No." to album.actaNumber.ifBlank { "Sin número" },
             "Unidad / Bodega" to album.warehouseUnit.ifBlank { "No especificada" },

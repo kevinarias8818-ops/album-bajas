@@ -281,7 +281,7 @@ object WordDocxExporter {
         sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
         sb.append(buildTextParagraph("REPORTE TÉCNICO DETALLADO DE ELEMENTOS DE BAJA", bold = true, fontSizeHalfPts = 24, align = "center", spacingAfter = 140))
 
-        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "CO")).format(Date())
+        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("es-CO")).format(Date())
         sb.append(buildTextParagraph("Acta / Referencia: ${album.actaNumber.ifBlank { "Sin número asignado" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))
         sb.append(buildTextParagraph("Unidad / Bodega: ${album.warehouseUnit.ifBlank { "No especificada" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))
         sb.append(buildTextParagraph("Responsable: ${album.responsibleOfficer.ifBlank { "No especificado" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))

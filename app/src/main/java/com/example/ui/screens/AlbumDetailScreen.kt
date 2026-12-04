@@ -35,9 +35,9 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -146,7 +146,7 @@ fun AlbumDetailScreen(
                     Column {
                         Text(
                             text = if (!currentAlbum?.actaNumber.isNullOrBlank()) {
-                                "Acta No. ${currentAlbum?.actaNumber}"
+                                "Acta No. ${currentAlbum.actaNumber}"
                             } else {
                                 "Álbum de Bajas"
                             },
@@ -402,7 +402,7 @@ fun AlbumDetailScreen(
                             ReportSaveHelper.launchViewIntent(context, result)
                         }
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Abrir")
                     }
