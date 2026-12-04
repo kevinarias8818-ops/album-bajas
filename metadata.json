@@ -1,0 +1,6 @@
+{
+  "name": "Álbum Bajas",
+  "description": "Automatización de álbum fotográfico de elementos de baja con registro de fotos, número de serie OCR y exportación automática a Word (.docx) y Excel (.xlsx).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

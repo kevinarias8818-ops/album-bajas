@@ -1,0 +1,156 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAlbumStatus(status) {
+      return status in ['BORRADOR', 'COMPLETADO', 'EXPORTADO'];
+    }
+
+    function isValidConditionState(state) {
+      return state in ['INSERVIBLE', 'OBSOLETO', 'AVERIADO', 'DESUSO'];
+    }
+
+    function isValidAlbum(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.entityHeader is string && data.entityHeader.size() >= 1 && data.entityHeader.size() <= 600 &&
+             data.locationDate is string && data.locationDate.size() <= 150 &&
+             data.actaNumber is string && data.actaNumber.size() <= 80 &&
+             data.documentTitle is string && data.documentTitle.size() >= 1 && data.documentTitle.size() <= 1200 &&
+             data.warehouseUnit is string && data.warehouseUnit.size() <= 200 &&
+             data.responsibleOfficer is string && data.responsibleOfficer.size() <= 150 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 10000 &&
+             data.status is string && isValidAlbumStatus(data.status) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAssetItem(data, userId, albumId) {
+      return data.userId is string && data.userId == userId &&
+             data.albumId is string && data.albumId == albumId &&
+             data.orderIndex is int && data.orderIndex >= 1 && data.orderIndex <= 10000 &&
+             data.assetName is string && data.assetName.size() >= 1 && data.assetName.size() <= 200 &&
+             data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 120 &&
+             data.inventoryPlate is string && data.inventoryPlate.size() <= 100 &&
+             data.brandModel is string && data.brandModel.size() <= 150 &&
+             data.conditionState is string && isValidConditionState(data.conditionState) &&
+             data.observations is string && data.observations.size() <= 600 &&
+             data.inventoryPhotoLocalPath is string && data.inventoryPhotoLocalPath.size() <= 500 &&
+             data.assetPhotoLocalPath is string && data.assetPhotoLocalPath.size() <= 500 &&
+             data.inventoryPhotoBase64 is string && data.inventoryPhotoBase64.size() <= 300000 &&
+             data.assetPhotoBase64 is string && data.assetPhotoBase64.size() <= 300000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/albums/{albumId} {
+      allow get: if isOwner(userId) && isValidId(albumId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(albumId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'entityHeader', 'locationDate', 'actaNumber',
+                         'documentTitle', 'warehouseUnit', 'responsibleOfficer',
+                         'itemCount', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'entityHeader', 'locationDate', 'actaNumber',
+                         'documentTitle', 'warehouseUnit', 'responsibleOfficer',
+                         'itemCount', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt <= request.time &&
+                       isValidAlbum(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(albumId) &&
+                       isValidAlbum(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'entityHeader', 'locationDate', 'actaNumber', 'documentTitle',
+                           'warehouseUnit', 'responsibleOfficer', 'status', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemCount', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(albumId);
+
+      match /items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(albumId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(albumId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(albumId) &&
+                         isValidId(itemId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'albumId', 'orderIndex', 'assetName', 'serialNumber',
+                           'inventoryPlate', 'brandModel', 'conditionState', 'observations',
+                           'inventoryPhotoLocalPath', 'assetPhotoLocalPath',
+                           'inventoryPhotoBase64', 'assetPhotoBase64',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'albumId', 'orderIndex', 'assetName', 'serialNumber',
+                           'inventoryPlate', 'brandModel', 'conditionState', 'observations',
+                           'inventoryPhotoLocalPath', 'assetPhotoLocalPath',
+                           'inventoryPhotoBase64', 'assetPhotoBase64',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt <= request.time &&
+                         isValidAssetItem(incoming(), userId, albumId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/albums/$(albumId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(albumId) &&
+                         isValidId(itemId) &&
+                         isValidAssetItem(incoming(), userId, albumId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().albumId == existing().albumId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'orderIndex', 'assetName', 'serialNumber', 'inventoryPlate',
+                             'brandModel', 'conditionState', 'observations',
+                             'inventoryPhotoLocalPath', 'assetPhotoLocalPath',
+                             'inventoryPhotoBase64', 'assetPhotoBase64', 'updatedAt'
+                           ]) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'orderIndex', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(albumId) && isValidId(itemId);
+      }
+    }
+  }
+}

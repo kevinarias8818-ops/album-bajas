@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="captured_photos" path="photos/" />
+    <cache-path name="camera_temp" path="camera/" />
+    <cache-path name="exported_reports" path="exports/" />
+    <external-files-path name="external_exports" path="exports/" />
+</paths>

@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "Album": {
+      "title": "Album",
+      "description": "An official photographic asset decommission album (Acta de Baja) containing institutional header metadata and a list of items.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "entityHeader": {
+          "type": "string",
+          "description": "Multi-line institutional header shown at the top of the Word and Excel reports."
+        },
+        "locationDate": {
+          "type": "string",
+          "description": "City, department, and formatted date line for the Acta."
+        },
+        "actaNumber": {
+          "type": "string",
+          "description": "Acta reference number or code."
+        },
+        "documentTitle": {
+          "type": "string",
+          "description": "Full technical evaluation annex title."
+        },
+        "warehouseUnit": {
+          "type": "string",
+          "description": "Warehouse or organizational unit where the decommissioned assets are stored."
+        },
+        "responsibleOfficer": {
+          "type": "string",
+          "description": "Name or rank of the officer or technician responsible for the record."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Total number of registered asset items in this album."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["BORRADOR", "COMPLETADO", "EXPORTADO"],
+          "description": "Current workflow state of the album."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the album was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the album was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "entityHeader",
+        "locationDate",
+        "actaNumber",
+        "documentTitle",
+        "warehouseUnit",
+        "responsibleOfficer",
+        "itemCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssetItem": {
+      "title": "AssetItem",
+      "description": "A single decommissioned asset entry with serial number, inventory label photo, physical asset photo, and technical condition notes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "albumId": {
+          "type": "string",
+          "description": "Parent album document ID."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Sequential row number (No.) in the album table."
+        },
+        "assetName": {
+          "type": "string",
+          "description": "Asset denomination (DENOMINACIÓN DEL ACTIVO FIJO), e.g., COMPUTADOR."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Extracted or entered serial number (NÚMERO DE SERIE)."
+        },
+        "inventoryPlate": {
+          "type": "string",
+          "description": "Optional institutional inventory plate or barcode number."
+        },
+        "brandModel": {
+          "type": "string",
+          "description": "Optional brand and model of the asset."
+        },
+        "conditionState": {
+          "type": "string",
+          "enum": ["INSERVIBLE", "OBSOLETO", "AVERIADO", "DESUSO"],
+          "description": "Technical evaluation status of the asset."
+        },
+        "observations": {
+          "type": "string",
+          "description": "Detailed technical observations for automated reports."
+        },
+        "inventoryPhotoLocalPath": {
+          "type": "string",
+          "description": "Device-local file path for high-resolution inventory label photo."
+        },
+        "assetPhotoLocalPath": {
+          "type": "string",
+          "description": "Device-local file path for high-resolution physical asset photo."
+        },
+        "inventoryPhotoBase64": {
+          "type": "string",
+          "description": "Compressed JPEG base64 backup of the inventory label photo for cloud durability."
+        },
+        "assetPhotoBase64": {
+          "type": "string",
+          "description": "Compressed JPEG base64 backup of the physical asset photo for cloud durability."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "albumId",
+        "orderIndex",
+        "assetName",
+        "serialNumber",
+        "inventoryPlate",
+        "brandModel",
+        "conditionState",
+        "observations",
+        "inventoryPhotoLocalPath",
+        "assetPhotoLocalPath",
+        "inventoryPhotoBase64",
+        "assetPhotoBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/Album" },
+      "description": "User-owned decommission photographic albums (Actas de Baja)."
+    },
+    "/users/{userId}/albums/{albumId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/AssetItem" },
+      "description": "Decommissioned asset items belonging to a specific user album."
+    }
+  }
+}
