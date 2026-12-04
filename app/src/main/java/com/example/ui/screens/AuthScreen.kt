@@ -194,7 +194,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             text = errorMessage ?: "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
+                            modifier = Modifier.padding(14.dp)
                         )
                     }
                 }
@@ -217,6 +217,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             scope = scope,
                             onAuthCancelled = {
                                 isSigningIn = false
+                                errorMessage = "Selector de Google cancelado o sin cuenta disponible. Verifica tener una cuenta Google activa en el dispositivo e inténtalo de nuevo."
                             }
                         )
                     },
