@@ -1,42 +1,79 @@
-name: Compilar APK Android
+name: Compilar APK y publicar Release
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ "main" ]
+    tags:
+      - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar repositorio
-        uses: actions/checkout@v4
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v6
 
-      - name: Configurar JDK 17
-        uses: actions/setup-java@v4
+      - name: Configurar Java 17
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Configurar caché de Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Configurar Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
 
-      - name: Restaurar debug.keystore si existe base64
+      - name: Aceptar licencias de Android SDK
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: Configurar google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            mkdir -p app
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f "app/google-services.json" ] && [ -f "google-services.json" ]; then
+            mkdir -p app
+            cp google-services.json app/google-services.json
           fi
 
-      - name: Dar permisos de ejecución a gradlew
-        run: chmod +x gradlew
 
+      - name: Restaurar keystore fijo
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p android/app
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > android/app/debug.keystore
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          
       - name: Compilar APK Debug
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          elif [ -f "android/gradlew" ]; then
+            cd android && chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
-      - name: Subir APK generado
-        uses: actions/upload-artifact@v4
+      - name: Subir APK como artefacto de descarga
+        uses: actions/upload-artifact@v6
         with:
-          name: album-bajas-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ControlAcceso-APK
+          path: "**/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
+
+      - name: Publicar APK en Release (al crear un tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: "**/build/outputs/apk/debug/*.apk"
