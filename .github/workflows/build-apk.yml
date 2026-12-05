@@ -70,16 +70,17 @@ jobs:
             echo "INFO: GitHub Secret DEBUG_KEYSTORE_BASE64 no está configurado; buscando debug.keystore.base64 en el repositorio..."
           fi
 
-          for B64_CANDIDATE in "debug.keystore.base64" "android/debug.keystore.base64"; do
+          for B64_ENTRY in "debug.keystore.base64:debug.keystore" "gradle/debug-signing.b64:debug.keystore" "android/debug.keystore.base64:android/debug.keystore"; do
+            B64_CANDIDATE="${B64_ENTRY%%:*}"
+            TARGET_KS="${B64_ENTRY#*:}"
             if [ "$RESTORED" = false ] && [ -f "$B64_CANDIDATE" ]; then
-              TARGET_DIR="$(dirname "$B64_CANDIDATE")"
-              tr -d '\r\n ' < "$B64_CANDIDATE" | base64 --decode > "${TARGET_DIR}/debug.keystore" 2>/dev/null || true
-              if keytool -list -keystore "${TARGET_DIR}/debug.keystore" -storepass android >/dev/null 2>&1; then
-                echo "debug.keystore fijo restaurado desde ${B64_CANDIDATE}."
+              tr -d '\r\n ' < "$B64_CANDIDATE" | base64 --decode > "$TARGET_KS" 2>/dev/null || true
+              if keytool -list -keystore "$TARGET_KS" -storepass android >/dev/null 2>&1; then
+                echo "debug.keystore fijo restaurado desde ${B64_CANDIDATE} en ${TARGET_KS}."
                 RESTORED=true
               else
                 echo "AVISO: ${B64_CANDIDATE} existe en el repositorio pero su contenido Base64 o contraseña no son válidos."
-                rm -f "${TARGET_DIR}/debug.keystore"
+                rm -f "$TARGET_KS"
               fi
             fi
           done
