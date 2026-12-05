@@ -63,36 +63,48 @@ jobs:
               echo "debug.keystore fijo restaurado desde GitHub Secret DEBUG_KEYSTORE_BASE64."
               RESTORED=true
             else
-              echo "AVISO: El secreto DEBUG_KEYSTORE_BASE64 está vacío o inválido; se usará debug.keystore.base64 del repositorio."
+              echo "AVISO: El secreto DEBUG_KEYSTORE_BASE64 está vacío o inválido; se intentará usar debug.keystore.base64 del repositorio."
               rm -f /tmp/secret.keystore
             fi
+          else
+            echo "INFO: GitHub Secret DEBUG_KEYSTORE_BASE64 no está configurado; buscando debug.keystore.base64 en el repositorio..."
           fi
 
-          if [ "$RESTORED" = false ] && [ -f "debug.keystore.base64" ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
-            if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
-              echo "debug.keystore fijo restaurado desde debug.keystore.base64 del repositorio."
-              RESTORED=true
-            else
-              rm -f debug.keystore
+          for B64_CANDIDATE in "debug.keystore.base64" "android/debug.keystore.base64"; do
+            if [ "$RESTORED" = false ] && [ -f "$B64_CANDIDATE" ]; then
+              TARGET_DIR="$(dirname "$B64_CANDIDATE")"
+              tr -d '\r\n ' < "$B64_CANDIDATE" | base64 --decode > "${TARGET_DIR}/debug.keystore" 2>/dev/null || true
+              if keytool -list -keystore "${TARGET_DIR}/debug.keystore" -storepass android >/dev/null 2>&1; then
+                echo "debug.keystore fijo restaurado desde ${B64_CANDIDATE}."
+                RESTORED=true
+              else
+                echo "AVISO: ${B64_CANDIDATE} existe en el repositorio pero su contenido Base64 o contraseña no son válidos."
+                rm -f "${TARGET_DIR}/debug.keystore"
+              fi
             fi
-          fi
+          done
 
-          if [ "$RESTORED" = false ] && [ -f "debug.keystore" ]; then
-            if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
-              echo "Usando debug.keystore existente del repositorio."
-              RESTORED=true
-            else
-              rm -f debug.keystore
+          for KS_CANDIDATE in "debug.keystore" "android/debug.keystore"; do
+            if [ "$RESTORED" = false ] && [ -f "$KS_CANDIDATE" ]; then
+              if keytool -list -keystore "$KS_CANDIDATE" -storepass android >/dev/null 2>&1; then
+                echo "Usando ${KS_CANDIDATE} existente del repositorio."
+                RESTORED=true
+              else
+                echo "AVISO: ${KS_CANDIDATE} existe pero está corrupto (por ejemplo, contiene texto Base64 sin decodificar)."
+                rm -f "$KS_CANDIDATE"
+              fi
             fi
-          fi
+          done
 
           if [ "$RESTORED" = false ]; then
-            echo "ERROR: No se encontró un debug.keystore fijo válido (ni DEBUG_KEYSTORE_BASE64 ni debug.keystore.base64)."
+            echo "ERROR: No se encontró un debug.keystore fijo válido en GitHub."
+            echo "SOLUCIÓN: Sube el archivo 'debug.keystore.base64' a la raíz del repositorio (Push desde AI Studio) O crea el secreto DEBUG_KEYSTORE_BASE64 en Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
-          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA1|SHA256"
+          KS_FOUND="debug.keystore"
+          [ -f "android/debug.keystore" ] && [ ! -f "debug.keystore" ] && KS_FOUND="android/debug.keystore"
+          keytool -list -v -keystore "$KS_FOUND" -storepass android | grep -E "Alias|SHA1|SHA256"
 
       - name: Compilar APK Debug
         run: |
