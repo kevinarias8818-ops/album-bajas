@@ -3,6 +3,8 @@ package com.example.data.firebase
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
@@ -34,6 +36,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
+
+private const val EXPECTED_DEBUG_SHA1 = "37:7F:EB:3E:D7:27:08:7E:FC:29:19:57:B9:07:16:35:85:3E:36:0E"
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -124,10 +129,13 @@ fun onGoogleSignInClicked(
             val cred = try {
                 credentialManager.getCredential(activityContext, primaryRequest).credential
             } catch (primaryError: GetCredentialException) {
+                val msg = primaryError.message.orEmpty()
                 if (primaryError is NoCredentialException ||
-                    primaryError is GetCredentialUnsupportedException
+                    primaryError is GetCredentialUnsupportedException ||
+                    msg.contains("reauth", ignoreCase = true) ||
+                    msg.contains("[16]")
                 ) {
-                    Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryError.javaClass.simpleName}), trying GetGoogleIdOption fallback", primaryError)
+                    Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryError.javaClass.simpleName}: $msg), trying GetGoogleIdOption fallback", primaryError)
                     val fallbackOption = GetGoogleIdOption.Builder()
                         .setFilterByAuthorizedAccounts(false)
                         .setServerClientId(clientId)
@@ -151,12 +159,13 @@ fun onGoogleSignInClicked(
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             val msg = e.message.orEmpty()
             if (msg.contains("developer", ignoreCase = true) ||
+                msg.contains("reauth", ignoreCase = true) ||
                 msg.contains("10") ||
                 msg.contains("16") ||
                 msg.contains("28444") ||
                 msg.contains("matching credential", ignoreCase = true)
             ) {
-                onAuthError(formatAuthExceptionMessage(e))
+                onAuthError(formatAuthExceptionMessage(context, e))
             } else {
                 onAuthCancelled()
             }
@@ -164,7 +173,7 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(formatAuthExceptionMessage(e))
+            onAuthError(formatAuthExceptionMessage(context, e))
         }
     }
 }
@@ -178,11 +187,26 @@ private suspend fun signInWithGoogleCredential(cred: Credential): Boolean {
     return false
 }
 
-private fun formatAuthExceptionMessage(e: Exception): String {
+private fun formatAuthExceptionMessage(context: Context, e: Exception): String {
     val raw = e.localizedMessage ?: e.message.orEmpty()
+    val currentSha1 = getAppSigningSha1(context)
+    val shaMismatchNote = if (currentSha1 != null && !currentSha1.equals(EXPECTED_DEBUG_SHA1, ignoreCase = true)) {
+        "\n\nMotivo detectado: este APK está firmado con SHA-1 $currentSha1, pero Firebase espera $EXPECTED_DEBUG_SHA1. " +
+            "Registra el SHA-1 $currentSha1 en Firebase Console o compila el APK usando el archivo debug.keystore.base64 del proyecto."
+    } else {
+        ""
+    }
+
     return when {
+        shaMismatchNote.isNotEmpty() ->
+            "Error de firma SHA-1 en Google Sign-In ($raw).$shaMismatchNote"
+        raw.contains("[16]") || raw.contains("16:") || raw.contains("reauth", ignoreCase = true) ||
+            raw.contains("Cannot find a matching credential", ignoreCase = true) ->
+            "Google Play Services devolvió [16] Account reauth failed.\n\n" +
+                "• Si estás en un teléfono: cierra y vuelve a abrir tu cuenta de Google en Ajustes → Google / Cuentas, o verifica que el SHA-1 (${currentSha1 ?: "desconocido"}) esté registrado en Firebase Console.\n" +
+                "• Si estás en un emulador: inicia sesión primero en Google Play Store con una cuenta Google válida."
         e is NoCredentialException || raw.contains("No credentials available", ignoreCase = true) ->
-            "No se encontró ninguna cuenta de Google disponible en este dispositivo o emulador. Inicia sesión con una cuenta Google en Ajustes del dispositivo e inténtalo de nuevo."
+            "No se encontró ninguna cuenta de Google disponible en este dispositivo o emulador. Agrega una cuenta Google en Ajustes e inténtalo de nuevo."
         e is GetCredentialUnsupportedException ->
             "Google Play Services no está disponible o actualizado en este dispositivo para iniciar sesión con Google."
         e is GetCredentialProviderConfigurationException ||
@@ -190,15 +214,39 @@ private fun formatAuthExceptionMessage(e: Exception): String {
             raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
             raw.contains("Developer console", ignoreCase = true) ||
             raw.contains("10:") ->
-            "Error de configuración OAuth/SHA-1 en Firebase. Verifica que el APK esté firmado con el debug.keystore correcto del proyecto."
-        raw.contains("16:") || raw.contains("Cannot find a matching credential", ignoreCase = true) ->
-            "Google Play Services rechazó la credencial (código 16). Verifica tener una cuenta Google activa en el dispositivo y que el SHA-1 del APK coincida con Firebase."
+            "Error de configuración OAuth/SHA-1 en Firebase (${currentSha1 ?: "SHA-1 desconocido"}). Verifica el SHA-1 en Firebase Console y el archivo google-services.json."
         raw.contains("network", ignoreCase = true) ->
             "Error de red al validar la sesión con Firebase. Verifica tu conexión a internet."
         raw.isNotBlank() ->
             "No se pudo iniciar sesión con Google: $raw"
         else ->
             "No se pudo iniciar sesión con Google. Verifica tu cuenta Google y conexión."
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun getAppSigningSha1(context: Context): String? {
+    return try {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            val signers = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            signers?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return null
+
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        null
     }
 }
 
