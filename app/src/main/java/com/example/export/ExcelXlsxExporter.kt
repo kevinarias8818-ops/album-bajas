@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.model.Album
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.INSTRUCTIVO_006_STEPS
 import com.example.util.PhotoStorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,11 +60,13 @@ object ExcelXlsxExporter {
         val images = mutableListOf<DrawingImage>()
         var nextDrawingId = 1
 
-        // Build Sheet 1 ("Álbum de Bajas") and collect embedded images
-        val sheet1Xml = buildSheet1Xml(album, sortedItems, resolvedPairs, pool, images) {
+        val sheet1Xml = buildSheet1AlbumXml(album, sortedItems, resolvedPairs, pool, images) {
             nextDrawingId++
         }
-        val sheet2Xml = buildSheet2SummaryXml(album, sortedItems, pool)
+        val sheet2Xml = buildSheet2ConsolidatedNum4Xml(album, sortedItems, pool)
+        val sheet3Xml = buildSheet3SapSilogNum6Xml(album, sortedItems, pool)
+        val sheet4Xml = buildSheet4DeliveryNum12Xml(album, sortedItems, pool)
+        val sheet5Xml = buildSheet5SummaryXml(album, sortedItems, pool)
         val hasDrawing = images.isNotEmpty()
 
         val baos = ByteArrayOutputStream()
@@ -76,6 +79,9 @@ object ExcelXlsxExporter {
             writeZipEntry(zip, "xl/sharedStrings.xml", buildSharedStringsXml(pool))
             writeZipEntry(zip, "xl/worksheets/sheet1.xml", sheet1Xml)
             writeZipEntry(zip, "xl/worksheets/sheet2.xml", sheet2Xml)
+            writeZipEntry(zip, "xl/worksheets/sheet3.xml", sheet3Xml)
+            writeZipEntry(zip, "xl/worksheets/sheet4.xml", sheet4Xml)
+            writeZipEntry(zip, "xl/worksheets/sheet5.xml", sheet5Xml)
 
             if (hasDrawing) {
                 writeZipEntry(zip, "xl/worksheets/_rels/sheet1.xml.rels", buildSheet1RelsXml())
@@ -91,7 +97,7 @@ object ExcelXlsxExporter {
         return baos.toByteArray()
     }
 
-    private fun buildSheet1Xml(
+    private fun buildSheet1AlbumXml(
         album: Album,
         items: List<AssetItem>,
         resolvedPairs: List<Pair<com.example.util.ResolvedImageData, com.example.util.ResolvedImageData>>,
@@ -105,29 +111,26 @@ object ExcelXlsxExporter {
         sb.append("""<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>""")
         sb.append("""<sheetFormatPr defaultRowHeight="20"/>""")
 
-        // Column widths A..I
         sb.append("<cols>")
         sb.append("""<col min="1" max="1" width="7" customWidth="1"/>""")   // A: No.
-        sb.append("""<col min="2" max="2" width="24" customWidth="1"/>""")  // B: Denominación
-        sb.append("""<col min="3" max="3" width="20" customWidth="1"/>""")  // C: Número de Serie
-        sb.append("""<col min="4" max="4" width="16" customWidth="1"/>""")  // D: Placa Inventario
-        sb.append("""<col min="5" max="5" width="18" customWidth="1"/>""")  // E: Marca / Modelo
-        sb.append("""<col min="6" max="6" width="15" customWidth="1"/>""")  // F: Estado Técnico
-        sb.append("""<col min="7" max="7" width="28" customWidth="1"/>""")  // G: Observaciones
+        sb.append("""<col min="2" max="2" width="16" customWidth="1"/>""")  // B: Activo Fijo
+        sb.append("""<col min="3" max="3" width="24" customWidth="1"/>""")  // C: Denominación
+        sb.append("""<col min="4" max="4" width="20" customWidth="1"/>""")  // D: Número de Serie
+        sb.append("""<col min="5" max="5" width="16" customWidth="1"/>""")  // E: No. Inventario
+        sb.append("""<col min="6" max="6" width="18" customWidth="1"/>""")  // F: Marca / Modelo
+        sb.append("""<col min="7" max="7" width="15" customWidth="1"/>""")  // G: Estado Técnico
         sb.append("""<col min="8" max="8" width="26" customWidth="1"/>""")  // H: Foto Inventario
         sb.append("""<col min="9" max="9" width="26" customWidth="1"/>""")  // I: Foto Activo Fijo
         sb.append("</cols>")
 
         sb.append("<sheetData>")
 
-        // Row 1: Institutional banner
         val firstHeaderLine = album.entityHeader.lines().firstOrNull { it.isNotBlank() } ?: "ÁLBUM FOTOGRÁFICO DE BAJAS"
         sb.append("""<row r="1" ht="28" customHeight="1">""")
         sb.append(stringCell("A1", firstHeaderLine, styleIdx = 1, pool = pool))
         for (col in 'B'..'I') sb.append("""<c r="${col}1" s="1"/>""")
         sb.append("</row>")
 
-        // Row 2: Document title
         val resolvedTitle = if (album.actaNumber.isNotBlank() && album.documentTitle.contains("_______")) {
             album.documentTitle.replace("_______", album.actaNumber)
         } else {
@@ -138,25 +141,22 @@ object ExcelXlsxExporter {
         for (col in 'B'..'I') sb.append("""<c r="${col}2" s="2"/>""")
         sb.append("</row>")
 
-        // Row 3: Metadata bar
-        val metaLine = "Fecha: ${album.locationDate.ifBlank { "N/A" }}   |   Unidad/Bodega: ${album.warehouseUnit.ifBlank { "N/A" }}   |   Responsable: ${album.responsibleOfficer.ifBlank { "N/A" }}"
+        val metaLine = "Fecha: ${album.locationDate.ifBlank { "N/A" }}   |   Unidad: ${album.warehouseUnit.ifBlank { "N/A" }}   |   Resolución: ${album.resolutionNumber.ifBlank { "Pendiente" }}"
         sb.append("""<row r="3" ht="22" customHeight="1">""")
         sb.append(stringCell("A3", metaLine, styleIdx = 3, pool = pool))
         for (col in 'B'..'I') sb.append("""<c r="${col}3" s="3"/>""")
         sb.append("</row>")
 
-        // Row 4: Spacer
         sb.append("""<row r="4" ht="10" customHeight="1"/>""")
 
-        // Row 5: Table headers
         val headers = listOf(
             "No.",
+            "ACTIVO FIJO",
             "DENOMINACIÓN DEL ACTIVO FIJO",
             "NÚMERO DE SERIE",
-            "PLACA INVENTARIO",
+            "No. INVENTARIO",
             "MARCA / MODELO",
             "ESTADO TÉCNICO",
-            "OBSERVACIONES",
             "FOTO NÚMERO DE INVENTARIO",
             "FOTO ACTIVO FIJO"
         )
@@ -167,18 +167,17 @@ object ExcelXlsxExporter {
         }
         sb.append("</row>")
 
-        // Data rows starting at Row 6 (0-based index = 5)
         items.forEachIndexed { idx, item ->
             val rowNum = 6 + idx
             val zeroBasedRow = rowNum - 1
             sb.append("""<row r="$rowNum" ht="120" customHeight="1">""")
             sb.append(numberCell("A$rowNum", item.orderIndex, styleIdx = 5))
-            sb.append(stringCell("B$rowNum", item.assetName, styleIdx = 5, pool = pool))
-            sb.append(stringCell("C$rowNum", item.serialNumber, styleIdx = 5, pool = pool))
-            sb.append(stringCell("D$rowNum", item.inventoryPlate.ifBlank { "-" }, styleIdx = 5, pool = pool))
-            sb.append(stringCell("E$rowNum", item.brandModel.ifBlank { "-" }, styleIdx = 5, pool = pool))
-            sb.append(stringCell("F$rowNum", item.conditionEnum.label.uppercase(), styleIdx = 5, pool = pool))
-            sb.append(stringCell("G$rowNum", item.observations.ifBlank { "-" }, styleIdx = 6, pool = pool))
+            sb.append(stringCell("B$rowNum", item.fixedAssetCode.ifBlank { "-" }, styleIdx = 5, pool = pool))
+            sb.append(stringCell("C$rowNum", item.assetName, styleIdx = 5, pool = pool))
+            sb.append(stringCell("D$rowNum", item.serialNumber, styleIdx = 5, pool = pool))
+            sb.append(stringCell("E$rowNum", item.inventoryPlate.ifBlank { "-" }, styleIdx = 5, pool = pool))
+            sb.append(stringCell("F$rowNum", item.brandModel.ifBlank { "-" }, styleIdx = 5, pool = pool))
+            sb.append(stringCell("G$rowNum", item.conditionEnum.label.uppercase(), styleIdx = 5, pool = pool))
             sb.append("""<c r="H$rowNum" s="5"/>""")
             sb.append("""<c r="I$rowNum" s="5"/>""")
             sb.append("</row>")
@@ -195,7 +194,6 @@ object ExcelXlsxExporter {
                     drawingId = id1
                 )
             )
-
             val id2 = nextId()
             images.add(
                 DrawingImage(
@@ -218,7 +216,8 @@ object ExcelXlsxExporter {
         return sb.toString()
     }
 
-    private fun buildSheet2SummaryXml(
+    // Hoja 2: Numeral 4 - Acta Electrónica Consolidada (Pág. 5 Instructivo 006)
+    private fun buildSheet2ConsolidatedNum4Xml(
         album: Album,
         items: List<AssetItem>,
         pool: SharedStringPool
@@ -226,17 +225,209 @@ object ExcelXlsxExporter {
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
-        sb.append("""<cols><col min="1" max="1" width="32" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/><col min="3" max="3" width="18" customWidth="1"/></cols>""")
+        sb.append("<cols>")
+        sb.append("""<col min="1" max="1" width="7" customWidth="1"/>""")
+        sb.append("""<col min="2" max="2" width="16" customWidth="1"/>""")
+        sb.append("""<col min="3" max="3" width="26" customWidth="1"/>""")
+        sb.append("""<col min="4" max="4" width="32" customWidth="1"/>""")
+        sb.append("""<col min="5" max="5" width="20" customWidth="1"/>""")
+        sb.append("""<col min="6" max="6" width="18" customWidth="1"/>""")
+        sb.append("""<col min="7" max="7" width="18" customWidth="1"/>""")
+        sb.append("</cols><sheetData>")
+
+        sb.append("""<row r="1" ht="28" customHeight="1">""")
+        sb.append(stringCell("A1", "ACTA ELECTRÓNICA CONSOLIDADA - EVALUACIÓN TÉCNICA (INSTRUCTIVO 006 NUM. 4)", 1, pool))
+        for (col in 'B'..'G') sb.append("""<c r="${col}1" s="1"/>""")
+        sb.append("</row>")
+
+        val objText = "Verificación y evaluación técnica de material eléctrico y electrónico inservible/obsoleto en ${album.warehouseUnit.ifBlank { "Almacén TIC" }}."
+        sb.append("""<row r="2" ht="28" customHeight="1">""")
+        sb.append(stringCell("A2", objText, 2, pool))
+        for (col in 'B'..'G') sb.append("""<c r="${col}2" s="2"/>""")
+        sb.append("</row>")
+
+        val headers = listOf("No.", "ACTIVO FIJO", "DENOMINACIÓN DEL ACTIVO FIJO", "DESCRIPCIÓN ADICIONAL - ACCESORIOS", "No. SERIE", "No. INVENTARIO", "VALOR CONTABLE")
+        sb.append("""<row r="4" ht="28" customHeight="1">""")
+        headers.forEachIndexed { idx, h -> sb.append(stringCell("${'A' + idx}4", h, 4, pool)) }
+        sb.append("</row>")
+
+        var totalBook = 0.0
+        val startRow = 5
+        items.forEachIndexed { idx, item ->
+            val r = startRow + idx
+            totalBook += item.bookValue
+            val extra = listOf(item.brandModel, item.accessoriesDescription).filter { it.isNotBlank() }.joinToString(" - ").ifBlank { "-" }
+            sb.append("""<row r="$r" ht="24" customHeight="1">""")
+            sb.append(numberCell("A$r", item.orderIndex, 5))
+            sb.append(stringCell("B$r", item.fixedAssetCode.ifBlank { "-" }, 5, pool))
+            sb.append(stringCell("C$r", item.assetName, 5, pool))
+            sb.append(stringCell("D$r", extra, 6, pool))
+            sb.append(stringCell("E$r", item.serialNumber, 5, pool))
+            sb.append(stringCell("F$r", item.inventoryPlate.ifBlank { "-" }, 5, pool))
+            sb.append(decimalCell("G$r", item.bookValue, 5))
+            sb.append("</row>")
+        }
+        val endRow = (startRow + items.size - 1).coerceAtLeast(startRow)
+        val totalRow = startRow + items.size
+        sb.append("""<row r="$totalRow" ht="24" customHeight="1">""")
+        sb.append(stringCell("F$totalRow", "TOTAL", 4, pool))
+        if (items.isNotEmpty()) {
+            sb.append("""<c r="G$totalRow" s="4"><f>SUM(G$startRow:G$endRow)</f><v>$totalBook</v></c>""")
+        } else {
+            sb.append(decimalCell("G$totalRow", 0.0, 4))
+        }
+        sb.append("</row>")
+
+        sb.append("</sheetData><mergeCells count=\"2\"><mergeCell ref=\"A1:G1\"/><mergeCell ref=\"A2:G2\"/></mergeCells></worksheet>")
+        return sb.toString()
+    }
+
+    // Hoja 3: Numeral 6 - Reporte de Inventario SAP - SILOG (1DS-RS-0001 Pág. 6)
+    private fun buildSheet3SapSilogNum6Xml(
+        album: Album,
+        items: List<AssetItem>,
+        pool: SharedStringPool
+    ): String {
+        val sb = StringBuilder()
+        sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("<cols>")
+        sb.append("""<col min="1" max="1" width="7" customWidth="1"/>""")
+        sb.append("""<col min="2" max="2" width="26" customWidth="1"/>""")
+        sb.append("""<col min="3" max="3" width="20" customWidth="1"/>""")
+        sb.append("""<col min="4" max="4" width="20" customWidth="1"/>""")
+        sb.append("""<col min="5" max="5" width="18" customWidth="1"/>""")
+        sb.append("""<col min="6" max="6" width="18" customWidth="1"/>""")
+        sb.append("""<col min="7" max="7" width="18" customWidth="1"/>""")
+        sb.append("</cols><sheetData>")
+
+        val sapDate = album.sapReportDate.ifBlank { album.locationDate.ifBlank { "día/mes/año" } }
+        sb.append("""<row r="1" ht="28" customHeight="1">""")
+        sb.append(stringCell("A1", "REPORTE DE INVENTARIO DEL SISTEMA SAP - SILOG DEL $sapDate", 1, pool))
+        for (col in 'B'..'G') sb.append("""<c r="${col}1" s="1"/>""")
+        sb.append("</row>")
+
+        val headers = listOf("No.", "DENOMINACIÓN", "NÚMERO DE SERIE", "NÚMERO DE INVENTARIO", "VALOR ADQUISICIÓN", "VALOR CONTABLE", "CENTRO DE COSTO")
+        sb.append("""<row r="3" ht="28" customHeight="1">""")
+        headers.forEachIndexed { idx, h -> sb.append(stringCell("${'A' + idx}3", h, 4, pool)) }
+        sb.append("</row>")
+
+        var totalAcq = 0.0
+        var totalBook = 0.0
+        val startRow = 4
+        items.forEachIndexed { idx, item ->
+            val r = startRow + idx
+            totalAcq += item.acquisitionValue
+            totalBook += item.bookValue
+            sb.append("""<row r="$r" ht="22" customHeight="1">""")
+            sb.append(numberCell("A$r", item.orderIndex, 5))
+            sb.append(stringCell("B$r", item.assetName, 5, pool))
+            sb.append(stringCell("C$r", item.serialNumber, 5, pool))
+            sb.append(stringCell("D$r", item.inventoryPlate.ifBlank { "-" }, 5, pool))
+            sb.append(decimalCell("E$r", item.acquisitionValue, 5))
+            sb.append(decimalCell("F$r", item.bookValue, 5))
+            sb.append(stringCell("G$r", item.costCenter.ifBlank { "-" }, 5, pool))
+            sb.append("</row>")
+        }
+        val endRow = (startRow + items.size - 1).coerceAtLeast(startRow)
+        val totalRow = startRow + items.size
+        sb.append("""<row r="$totalRow" ht="24" customHeight="1">""")
+        sb.append(stringCell("D$totalRow", "VALOR TOTAL", 4, pool))
+        if (items.isNotEmpty()) {
+            sb.append("""<c r="E$totalRow" s="4"><f>SUM(E$startRow:E$endRow)</f><v>$totalAcq</v></c>""")
+            sb.append("""<c r="F$totalRow" s="4"><f>SUM(F$startRow:F$endRow)</f><v>$totalBook</v></c>""")
+        } else {
+            sb.append(decimalCell("E$totalRow", 0.0, 4))
+            sb.append(decimalCell("F$totalRow", 0.0, 4))
+        }
+        sb.append("</row>")
+
+        sb.append("</sheetData><mergeCells count=\"1\"><mergeCell ref=\"A1:G1\"/></mergeCells></worksheet>")
+        return sb.toString()
+    }
+
+    // Hoja 4: Numeral 12 - Acta de Entrega de RAEE a Gestora Ambiental (Pág. 9)
+    private fun buildSheet4DeliveryNum12Xml(
+        album: Album,
+        items: List<AssetItem>,
+        pool: SharedStringPool
+    ): String {
+        val sb = StringBuilder()
+        sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("<cols>")
+        sb.append("""<col min="1" max="1" width="7" customWidth="1"/>""")
+        sb.append("""<col min="2" max="2" width="28" customWidth="1"/>""")
+        sb.append("""<col min="3" max="3" width="22" customWidth="1"/>""")
+        sb.append("""<col min="4" max="4" width="20" customWidth="1"/>""")
+        sb.append("""<col min="5" max="5" width="22" customWidth="1"/>""")
+        sb.append("</cols><sheetData>")
+
+        sb.append("""<row r="1" ht="28" customHeight="1">""")
+        sb.append(stringCell("A1", "ACTA DE ENTREGA DE ELEMENTOS RAEE A EMPRESA GESTORA AMBIENTAL (NUM. 12)", 1, pool))
+        for (col in 'B'..'E') sb.append("""<c r="${col}1" s="1"/>""")
+        sb.append("</row>")
+
+        val sub = "Resolución: ${album.resolutionNumber.ifBlank { "Pendiente" }}  |  Gestora Ambiental: ${album.environmentalManager.ifBlank { "Por definir" }}"
+        sb.append("""<row r="2" ht="24" customHeight="1">""")
+        sb.append(stringCell("A2", sub, 2, pool))
+        for (col in 'B'..'E') sb.append("""<c r="${col}2" s="2"/>""")
+        sb.append("</row>")
+
+        val headers = listOf("No.", "DENOMINACIÓN", "No. SERIE", "No. INVENTARIO", "VALOR DE ADQUISICIÓN")
+        sb.append("""<row r="4" ht="28" customHeight="1">""")
+        headers.forEachIndexed { idx, h -> sb.append(stringCell("${'A' + idx}4", h, 4, pool)) }
+        sb.append("</row>")
+
+        var totalAcq = 0.0
+        val startRow = 5
+        items.forEachIndexed { idx, item ->
+            val r = startRow + idx
+            totalAcq += item.acquisitionValue
+            sb.append("""<row r="$r" ht="22" customHeight="1">""")
+            sb.append(numberCell("A$r", item.orderIndex, 5))
+            sb.append(stringCell("B$r", item.assetName, 5, pool))
+            sb.append(stringCell("C$r", item.serialNumber, 5, pool))
+            sb.append(stringCell("D$r", item.inventoryPlate.ifBlank { "-" }, 5, pool))
+            sb.append(decimalCell("E$r", item.acquisitionValue, 5))
+            sb.append("</row>")
+        }
+        val endRow = (startRow + items.size - 1).coerceAtLeast(startRow)
+        val totalRow = startRow + items.size
+        sb.append("""<row r="$totalRow" ht="24" customHeight="1">""")
+        sb.append(stringCell("D$totalRow", "TOTAL", 4, pool))
+        if (items.isNotEmpty()) {
+            sb.append("""<c r="E$totalRow" s="4"><f>SUM(E$startRow:E$endRow)</f><v>$totalAcq</v></c>""")
+        } else {
+            sb.append(decimalCell("E$totalRow", 0.0, 4))
+        }
+        sb.append("</row>")
+
+        sb.append("</sheetData><mergeCells count=\"2\"><mergeCell ref=\"A1:E1\"/><mergeCell ref=\"A2:E2\"/></mergeCells></worksheet>")
+        return sb.toString()
+    }
+
+    // Hoja 5: Resumen Técnico, Borrado Seguro y Checklist 13 Documentos
+    private fun buildSheet5SummaryXml(
+        album: Album,
+        items: List<AssetItem>,
+        pool: SharedStringPool
+    ): String {
+        val sb = StringBuilder()
+        sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("""<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="32" customWidth="1"/><col min="3" max="3" width="38" customWidth="1"/><col min="4" max="4" width="18" customWidth="1"/></cols>""")
         sb.append("<sheetData>")
 
         sb.append("""<row r="1" ht="28" customHeight="1">""")
-        sb.append(stringCell("A1", "RESUMEN DETALLADO DE BAJAS", 1, pool))
-        sb.append("""<c r="B1" s="1"/><c r="C1" s="1"/></row>""")
+        sb.append(stringCell("A1", "RESUMEN DETALLADO, BORRADO SEGURO Y CUMPLIMIENTO INSTRUCTIVO 006", 1, pool))
+        sb.append("""<c r="B1" s="1"/><c r="C1" s="1"/><c r="D1" s="1"/></row>""")
 
         val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("es-CO")).format(Date())
         val metaRows = listOf(
             "Acta No." to album.actaNumber.ifBlank { "Sin número" },
-            "Unidad / Bodega" to album.warehouseUnit.ifBlank { "No especificada" },
+            "Resolución de Baja" to album.resolutionNumber.ifBlank { "Pendiente" },
+            "Unidad / Almacén" to album.warehouseUnit.ifBlank { "No especificada" },
             "Fecha de generación" to generatedDate,
             "Total elementos" to items.size.toString()
         )
@@ -270,35 +461,48 @@ object ExcelXlsxExporter {
         sb.append("""<c r="B$r" s="4"><f>SUM(B$condStartRow:B$condEndRow)</f><v>${items.size}</v></c>""")
         sb.append("</row>")
 
+        // Borrado Seguro 1DT-FR-0008 / 1DT-FR-0009
         r += 2
         sb.append("""<row r="$r" ht="24" customHeight="1">""")
-        sb.append(stringCell("A$r", "DENOMINACIÓN DEL ACTIVO", 4, pool))
-        sb.append(stringCell("B$r", "CANTIDAD", 4, pool))
+        sb.append(stringCell("A$r", "No.", 4, pool))
+        sb.append(stringCell("B$r", "EQUIPO / SERIE", 4, pool))
+        sb.append(stringCell("C$r", "MÉTODO BORRADO SEGURO", 4, pool))
+        sb.append(stringCell("D$r", "SERIAL DISCO", 4, pool))
         sb.append("</row>")
         r++
-        val assetGroups = items.groupBy { it.assetName.ifBlank { "SIN DENOMINACIÓN" } }
-            .toList()
-            .sortedByDescending { it.second.size }
-        val assetStartRow = r
-        assetGroups.forEach { (name, group) ->
+        items.forEach { item ->
             sb.append("""<row r="$r" ht="20" customHeight="1">""")
-            sb.append(stringCell("A$r", name, 5, pool))
-            sb.append(numberCell("B$r", group.size.toLong(), 5))
+            sb.append(numberCell("A$r", item.orderIndex, 5))
+            sb.append(stringCell("B$r", "${item.assetName} (${item.serialNumber})", 6, pool))
+            sb.append(stringCell("C$r", item.wipeMethodEnum.label, 6, pool))
+            sb.append(stringCell("D$r", item.storageMediumSerial.ifBlank { "-" }, 5, pool))
             sb.append("</row>")
             r++
         }
-        val assetEndRow = (r - 1).coerceAtLeast(assetStartRow)
-        sb.append("""<row r="$r" ht="22" customHeight="1">""")
-        sb.append(stringCell("A$r", "TOTAL ACTIVOS", 4, pool))
-        if (assetGroups.isNotEmpty()) {
-            sb.append("""<c r="B$r" s="4"><f>SUM(B$assetStartRow:B$assetEndRow)</f><v>${items.size}</v></c>""")
-        } else {
-            sb.append(numberCell("B$r", 0L, 4))
-        }
+
+        // Checklist 13 Documentos Instructivo 006
+        r += 2
+        sb.append("""<row r="$r" ht="24" customHeight="1">""")
+        sb.append(stringCell("A$r", "No.", 4, pool))
+        sb.append(stringCell("B$r", "DOCUMENTO / FORMATO", 4, pool))
+        sb.append(stringCell("C$r", "REQUISITO INSTRUCTIVO 006", 4, pool))
+        sb.append(stringCell("D$r", "ESTADO", 4, pool))
         sb.append("</row>")
+        r++
+        val doneSteps = album.completedStepsSet()
+        INSTRUCTIVO_006_STEPS.forEach { step ->
+            val isDone = doneSteps.contains(step.number)
+            sb.append("""<row r="$r" ht="22" customHeight="1">""")
+            sb.append(numberCell("A$r", step.number.toLong(), 5))
+            sb.append(stringCell("B$r", "${step.code} - ${step.title}", 6, pool))
+            sb.append(stringCell("C$r", step.detail, 6, pool))
+            sb.append(stringCell("D$r", if (isDone) "COMPLETO" else "PENDIENTE", 5, pool))
+            sb.append("</row>")
+            r++
+        }
 
         sb.append("</sheetData>")
-        sb.append("""<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>""")
+        sb.append("""<mergeCells count="1"><mergeCell ref="A1:D1"/></mergeCells>""")
         sb.append("</worksheet>")
         return sb.toString()
     }
@@ -311,19 +515,25 @@ object ExcelXlsxExporter {
     private fun numberCell(ref: String, value: Long, styleIdx: Int): String =
         """<c r="$ref" s="$styleIdx"><v>$value</v></c>"""
 
+    private fun decimalCell(ref: String, value: Double, styleIdx: Int): String =
+        """<c r="$ref" s="$styleIdx"><v>$value</v></c>"""
+
     private fun buildContentTypesXml(hasDrawing: Boolean): String {
         val drawingOverride = if (hasDrawing) {
             """<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>"""
         } else ""
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet5.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
   $drawingOverride
@@ -338,8 +548,11 @@ object ExcelXlsxExporter {
     private fun buildWorkbookXml(): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Álbum de Bajas" sheetId="1" r:id="rId1"/>
-    <sheet name="Resumen Detallado" sheetId="2" r:id="rId2"/>
+    <sheet name="Álbum Fotográfico" sheetId="1" r:id="rId1"/>
+    <sheet name="Acta Consolidada Num4" sheetId="2" r:id="rId2"/>
+    <sheet name="SAP-SILOG Resolución" sheetId="3" r:id="rId3"/>
+    <sheet name="Entrega RAEE Num12" sheetId="4" r:id="rId4"/>
+    <sheet name="Resumen Técnico RAEE" sheetId="5" r:id="rId5"/>
   </sheets>
 </workbook>"""
 
@@ -347,8 +560,11 @@ object ExcelXlsxExporter {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet5.xml"/>
+  <Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
 </Relationships>"""
 
     private fun buildSheet1RelsXml(): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

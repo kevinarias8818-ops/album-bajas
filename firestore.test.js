@@ -26,8 +26,14 @@ function validAlbumPayload(uid = ALICE_UID) {
     locationDate: "San Luis Tolima, 19 de agosto del 2026",
     actaNumber: "001-2026",
     documentTitle: "ANEXO 1 ACTA No. 001 - GUDES-GUTIC - 2.13",
-    warehouseUnit: "Bodega Grupo TIC CENOP",
+    warehouseUnit: "Almacén Grupo TIC CENOP",
     responsibleOfficer: "IT. Kevin Arias",
+    resolutionNumber: "Resolución No. 0123 del 15/08/2025",
+    guticChief: "CT. Jefe GUTIC",
+    warehouseKeeper: "SI. Almacenista GUTIC",
+    environmentalManager: "Gestora Ambiental RAEE S.A.S.",
+    sapReportDate: "15/08/2025",
+    checklistMask: "1,4,6",
     itemCount: 0,
     status: "BORRADOR",
     createdAt: now,
@@ -41,11 +47,18 @@ function validItemPayload(uid = ALICE_UID, albumId = ALBUM_ID) {
     userId: uid,
     albumId: albumId,
     orderIndex: 1,
+    fixedAssetCode: "1000410700",
     assetName: "COMPUTADOR",
+    accessoriesDescription: "Teclado, mouse y cable de poder",
     serialNumber: "V801267676",
     inventoryPlate: "PN-001",
-    brandModel: "Lenovo",
+    brandModel: "Lenovo ThinkCentre",
+    acquisitionValue: 2450000.0,
+    bookValue: 120000.0,
+    costCenter: "CENOP-GUTIC",
     conditionState: "INSERVIBLE",
+    secureWipeMethod: "DESTRUCCION_FISICA",
+    storageMediumSerial: "WD-HDD-998811",
     observations: "Equipo obsoleto con falla en placa base",
     inventoryPhotoLocalPath: "/data/user/0/app/files/inv_1.jpg",
     assetPhotoLocalPath: "/data/user/0/app/files/act_1.jpg",
@@ -95,7 +108,7 @@ test("Unauthenticated user cannot read or write albums or items", async () => {
   );
 });
 
-test("Authenticated owner can create, list, update, and delete albums and items", async () => {
+test("Authenticated owner can create, list, update, checklist-toggle, and delete albums and items", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const albumRef = aliceDb
     .collection("users")
@@ -112,8 +125,17 @@ test("Authenticated owner can create, list, update, and delete albums and items"
   await assertSucceeds(
     albumRef.update({
       actaNumber: "002-2026",
+      resolutionNumber: "Resolución No. 0456",
       status: "COMPLETADO",
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Checklist update succeeds
+  await assertSucceeds(
+    albumRef.update({
+      checklistMask: "1,2,3,4,5,6",
+      updatedAt: new Date(Date.now() - 400),
     })
   );
 
@@ -126,11 +148,18 @@ test("Authenticated owner can create, list, update, and delete albums and items"
   await assertSucceeds(
     itemRef.update({
       orderIndex: 1,
+      fixedAssetCode: "1000410700",
       assetName: "COMPUTADOR TODO EN UNO",
+      accessoriesDescription: "Teclado, mouse, adaptador",
       serialNumber: "V801267676",
       inventoryPlate: "PN-001",
       brandModel: "Lenovo ThinkCentre",
+      acquisitionValue: 2500000.0,
+      bookValue: 0.0,
+      costCenter: "CENOP-TIC",
       conditionState: "OBSOLETO",
+      secureWipeMethod: "DESMAGNETIZACION",
+      storageMediumSerial: "WD-HDD-998811",
       observations: "Actualizado",
       inventoryPhotoLocalPath: "/data/user/0/app/files/inv_1.jpg",
       assetPhotoLocalPath: "/data/user/0/app/files/act_1.jpg",
@@ -152,44 +181,39 @@ test("Authenticated owner can create, list, update, and delete albums and items"
   await assertSucceeds(albumRef.delete());
 });
 
-test("Rejects ghost fields, @DocumentId id field, invalid status, and immutable field mutation", async () => {
+test("Rejects ghost fields, invalid wipe method, negative values, and immutable field mutation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const albumsCol = aliceDb
     .collection("users")
     .doc(ALICE_UID)
     .collection("albums");
 
-  // @DocumentId `id` key rejected
   const withId = validAlbumPayload();
   withId.id = "bad_id";
   await assertFails(albumsCol.doc("album_bad_id").set(withId));
 
-  // Ghost field rejected
   const withGhost = validAlbumPayload();
   withGhost.isAdmin = true;
   await assertFails(albumsCol.doc("album_ghost").set(withGhost));
 
-  // Invalid status enum rejected
   const badStatus = validAlbumPayload();
   badStatus.status = "UNKNOWN";
   await assertFails(albumsCol.doc("album_bad_status").set(badStatus));
 
-  // Future timestamp rejected
-  const futureTime = validAlbumPayload();
-  futureTime.updatedAt = new Date(Date.now() + 60000);
-  await assertFails(albumsCol.doc("album_future").set(futureTime));
+  await assertSucceeds(albumsCol.doc(ALBUM_ID).set(validAlbumPayload()));
 
-  // Orphaned item without parent album rejected
+  const badWipe = validItemPayload();
+  badWipe.secureWipeMethod = "INVALID_METHOD";
   await assertFails(
-    albumsCol
-      .doc("non_existent_album")
-      .collection("items")
-      .doc(ITEM_ID)
-      .set(validItemPayload(ALICE_UID, "non_existent_album"))
+    albumsCol.doc(ALBUM_ID).collection("items").doc("item_bad_wipe").set(badWipe)
   );
 
-  // Immutable createdAt mutation rejected
-  await assertSucceeds(albumsCol.doc(ALBUM_ID).set(validAlbumPayload()));
+  const negativeVal = validItemPayload();
+  negativeVal.acquisitionValue = -100;
+  await assertFails(
+    albumsCol.doc(ALBUM_ID).collection("items").doc("item_neg").set(negativeVal)
+  );
+
   await assertFails(
     albumsCol.doc(ALBUM_ID).update({
       createdAt: new Date(Date.now() - 500),

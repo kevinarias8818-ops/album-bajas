@@ -34,6 +34,10 @@ service cloud.firestore {
       return state in ['INSERVIBLE', 'OBSOLETO', 'AVERIADO', 'DESUSO'];
     }
 
+    function isValidWipeMethod(method) {
+      return method in ['NO_APLICA', 'DESMAGNETIZACION', 'DESTRUCCION_FISICA', 'BORRADO_LOGICO'];
+    }
+
     function isValidAlbum(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.entityHeader is string && data.entityHeader.size() >= 1 && data.entityHeader.size() <= 600 &&
@@ -42,6 +46,12 @@ service cloud.firestore {
              data.documentTitle is string && data.documentTitle.size() >= 1 && data.documentTitle.size() <= 1200 &&
              data.warehouseUnit is string && data.warehouseUnit.size() <= 200 &&
              data.responsibleOfficer is string && data.responsibleOfficer.size() <= 150 &&
+             (!('resolutionNumber' in data) || (data.resolutionNumber is string && data.resolutionNumber.size() <= 150)) &&
+             (!('guticChief' in data) || (data.guticChief is string && data.guticChief.size() <= 150)) &&
+             (!('warehouseKeeper' in data) || (data.warehouseKeeper is string && data.warehouseKeeper.size() <= 150)) &&
+             (!('environmentalManager' in data) || (data.environmentalManager is string && data.environmentalManager.size() <= 200)) &&
+             (!('sapReportDate' in data) || (data.sapReportDate is string && data.sapReportDate.size() <= 60)) &&
+             (!('checklistMask' in data) || (data.checklistMask is string && data.checklistMask.size() <= 80)) &&
              data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 10000 &&
              data.status is string && isValidAlbumStatus(data.status) &&
              data.createdAt is timestamp &&
@@ -52,11 +62,18 @@ service cloud.firestore {
       return data.userId is string && data.userId == userId &&
              data.albumId is string && data.albumId == albumId &&
              data.orderIndex is int && data.orderIndex >= 1 && data.orderIndex <= 10000 &&
+             (!('fixedAssetCode' in data) || (data.fixedAssetCode is string && data.fixedAssetCode.size() <= 60)) &&
              data.assetName is string && data.assetName.size() >= 1 && data.assetName.size() <= 200 &&
+             (!('accessoriesDescription' in data) || (data.accessoriesDescription is string && data.accessoriesDescription.size() <= 300)) &&
              data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 120 &&
              data.inventoryPlate is string && data.inventoryPlate.size() <= 100 &&
              data.brandModel is string && data.brandModel.size() <= 150 &&
+             (!('acquisitionValue' in data) || (data.acquisitionValue is number && data.acquisitionValue >= 0 && data.acquisitionValue <= 10000000000)) &&
+             (!('bookValue' in data) || (data.bookValue is number && data.bookValue >= 0 && data.bookValue <= 10000000000)) &&
+             (!('costCenter' in data) || (data.costCenter is string && data.costCenter.size() <= 100)) &&
              data.conditionState is string && isValidConditionState(data.conditionState) &&
+             (!('secureWipeMethod' in data) || (data.secureWipeMethod is string && isValidWipeMethod(data.secureWipeMethod))) &&
+             (!('storageMediumSerial' in data) || (data.storageMediumSerial is string && data.storageMediumSerial.size() <= 120)) &&
              data.observations is string && data.observations.size() <= 600 &&
              data.inventoryPhotoLocalPath is string && data.inventoryPhotoLocalPath.size() <= 500 &&
              data.assetPhotoLocalPath is string && data.assetPhotoLocalPath.size() <= 500 &&
@@ -80,6 +97,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'entityHeader', 'locationDate', 'actaNumber',
                          'documentTitle', 'warehouseUnit', 'responsibleOfficer',
+                         'resolutionNumber', 'guticChief', 'warehouseKeeper',
+                         'environmentalManager', 'sapReportDate', 'checklistMask',
                          'itemCount', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt <= request.time &&
@@ -93,7 +112,12 @@ service cloud.firestore {
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'entityHeader', 'locationDate', 'actaNumber', 'documentTitle',
-                           'warehouseUnit', 'responsibleOfficer', 'status', 'updatedAt'
+                           'warehouseUnit', 'responsibleOfficer', 'resolutionNumber',
+                           'guticChief', 'warehouseKeeper', 'environmentalManager',
+                           'sapReportDate', 'status', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'checklistMask', 'updatedAt'
                          ]) ||
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'itemCount', 'updatedAt'
@@ -120,8 +144,11 @@ service cloud.firestore {
                            'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'albumId', 'orderIndex', 'assetName', 'serialNumber',
-                           'inventoryPlate', 'brandModel', 'conditionState', 'observations',
+                           'userId', 'albumId', 'orderIndex', 'fixedAssetCode',
+                           'assetName', 'accessoriesDescription', 'serialNumber',
+                           'inventoryPlate', 'brandModel', 'acquisitionValue',
+                           'bookValue', 'costCenter', 'conditionState',
+                           'secureWipeMethod', 'storageMediumSerial', 'observations',
                            'inventoryPhotoLocalPath', 'assetPhotoLocalPath',
                            'inventoryPhotoBase64', 'assetPhotoBase64',
                            'createdAt', 'updatedAt'
@@ -139,10 +166,13 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'orderIndex', 'assetName', 'serialNumber', 'inventoryPlate',
-                             'brandModel', 'conditionState', 'observations',
-                             'inventoryPhotoLocalPath', 'assetPhotoLocalPath',
-                             'inventoryPhotoBase64', 'assetPhotoBase64', 'updatedAt'
+                             'orderIndex', 'fixedAssetCode', 'assetName',
+                             'accessoriesDescription', 'serialNumber', 'inventoryPlate',
+                             'brandModel', 'acquisitionValue', 'bookValue', 'costCenter',
+                             'conditionState', 'secureWipeMethod', 'storageMediumSerial',
+                             'observations', 'inventoryPhotoLocalPath',
+                             'assetPhotoLocalPath', 'inventoryPhotoBase64',
+                             'assetPhotoBase64', 'updatedAt'
                            ]) ||
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'orderIndex', 'updatedAt'

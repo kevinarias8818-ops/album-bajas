@@ -21,7 +21,9 @@ import java.util.UUID
 
 data class ProcessedPhoto(
     val localPath: String,
-    val base64Backup: String
+    val base64Backup: String,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0
 )
 
 data class ResolvedImageData(
@@ -55,12 +57,15 @@ object PhotoStorageManager {
         val rawBitmap = decodeOrientedBitmap(context, sourceUri, maxDimension = 1280)
             ?: throw IllegalArgumentException("No se pudo decodificar la imagen seleccionada.")
 
+        val widthPx = rawBitmap.width
+        val heightPx = rawBitmap.height
+
         val photosDir = File(context.filesDir, PHOTOS_DIR).apply { mkdirs() }
         val fileName = "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
         val destFile = File(photosDir, fileName)
 
         FileOutputStream(destFile).use { out ->
-            rawBitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            rawBitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
         }
 
         // Create compressed backup for Firestore durability across devices
@@ -79,7 +84,9 @@ object PhotoStorageManager {
 
         ProcessedPhoto(
             localPath = destFile.absolutePath,
-            base64Backup = base64
+            base64Backup = base64,
+            widthPx = widthPx,
+            heightPx = heightPx
         )
     }
 

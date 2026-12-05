@@ -30,15 +30,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TableRows
@@ -48,13 +50,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -68,6 +73,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,9 +95,12 @@ import coil.compose.AsyncImage
 import com.example.data.model.Album
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.INSTRUCTIVO_006_STEPS
+import com.example.data.model.SecureWipeMethod
 import com.example.data.model.UiState
 import com.example.export.ExcelXlsxExporter
 import com.example.export.ExportResult
+import com.example.export.PdfAlbumExporter
 import com.example.export.ReportSaveHelper
 import com.example.export.WordDocxExporter
 import com.example.ui.theme.EmeraldSuccess
@@ -99,6 +108,8 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.AlbumDetailViewModel
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.NumberFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +129,7 @@ fun AlbumDetailScreen(
 
     var showEditHeaderDialog by remember { mutableStateOf(false) }
     var showSummaryCard by remember { mutableStateOf(false) }
+    var showChecklistCard by remember { mutableStateOf(false) }
     var isTablePreviewMode by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
@@ -271,6 +283,28 @@ fun AlbumDetailScreen(
                                         }
                                     }
                                 },
+                                onExportPdf = {
+                                    scope.launch {
+                                        isExporting = true
+                                        try {
+                                            val bytes = PdfAlbumExporter.generatePdf(context, currentAlbum, currentItems)
+                                            val safeActa = currentAlbum.actaNumber.ifBlank { "Acta" }
+                                                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                                            val res = ReportSaveHelper.saveAndPrepareShare(
+                                                context = context,
+                                                fileName = "Album_Bajas_${safeActa}.pdf",
+                                                mimeType = ReportSaveHelper.MIME_PDF,
+                                                bytes = bytes
+                                            )
+                                            viewModel.markExported()
+                                            exportResult = res
+                                        } catch (e: Exception) {
+                                            snackbarHostState.showSnackbar("Error al generar PDF: ${e.localizedMessage}")
+                                        } finally {
+                                            isExporting = false
+                                        }
+                                    }
+                                },
                                 onExportExcel = {
                                     scope.launch {
                                         isExporting = true
@@ -296,7 +330,25 @@ fun AlbumDetailScreen(
                             )
                         }
 
-                        // Automated Detailed Technical Summary Panel
+                        // Instructivo 006 - Lista de Chequeo 13 Documentos
+                        item {
+                            InstructivoChecklistCard(
+                                completedSteps = currentAlbum.completedStepsSet(),
+                                expanded = showChecklistCard,
+                                onToggleExpand = { showChecklistCard = !showChecklistCard },
+                                onToggleStep = { stepNumber ->
+                                    viewModel.toggleChecklistStep(
+                                        currentMask = currentAlbum.checklistMask,
+                                        stepNumber = stepNumber,
+                                        onError = { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                    )
+                                }
+                            )
+                        }
+
+                        // Automated Detailed Technical & Financial Summary Panel
                         if (currentItems.isNotEmpty()) {
                             item {
                                 TechnicalSummaryCard(
@@ -341,7 +393,7 @@ fun AlbumDetailScreen(
             isBusy = isSaving,
             initialAlbum = currentAlbum,
             onDismiss = { showEditHeaderDialog = false },
-            onConfirm = { header, locDate, actaNo, title, unit, officer ->
+            onConfirm = { header, locDate, actaNo, title, unit, officer, resNo, guticChief, warehouseKeeper, envManager, sapDate ->
                 viewModel.updateAlbumMetadata(
                     entityHeader = header,
                     locationDate = locDate,
@@ -349,6 +401,11 @@ fun AlbumDetailScreen(
                     documentTitle = title,
                     warehouseUnit = unit,
                     responsibleOfficer = officer,
+                    resolutionNumber = resNo,
+                    guticChief = guticChief,
+                    warehouseKeeper = warehouseKeeper,
+                    environmentalManager = envManager,
+                    sapReportDate = sapDate,
                     status = currentAlbum.statusEnum,
                     onSuccess = {
                         showEditHeaderDialog = false
@@ -447,6 +504,7 @@ private fun ExportActionPanel(
     itemCount: Int,
     isExporting: Boolean,
     onExportWord: () -> Unit,
+    onExportPdf: () -> Unit,
     onExportExcel: () -> Unit
 ) {
     Card(
@@ -457,16 +515,16 @@ private fun ExportActionPanel(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Generación Automática de Reportes",
+                text = "Expediente RAEE (Instructivo 006 OFTIC)",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (itemCount == 0) {
-                    "Registra al menos 1 elemento con sus fotografías para descargar en Word o Excel."
+                    "Registra al menos 1 elemento con sus fotografías para generar Word (5 secciones), PDF o Excel (5 hojas)."
                 } else {
-                    "Listo para exportar $itemCount elementos con fotos incrustadas y resumen técnico."
+                    "$itemCount elementos listos: Anexo 1 HD, Num. 4 Consolidada, Num. 6 SAP-SILOG y Num. 12 Entrega RAEE."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -474,11 +532,12 @@ private fun ExportActionPanel(
             Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onExportWord,
                     enabled = itemCount > 0 && !isExporting,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -496,14 +555,41 @@ private fun ExportActionPanel(
                         )
                     } else {
                         Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Word (.docx)")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Word", maxLines = 1)
+                    }
+                }
+
+                Button(
+                    onClick = onExportPdf,
+                    enabled = itemCount > 0 && !isExporting,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("export_pdf_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFB91C1C)
+                    )
+                ) {
+                    if (isExporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("PDF", maxLines = 1)
                     }
                 }
 
                 Button(
                     onClick = onExportExcel,
                     enabled = itemCount > 0 && !isExporting,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -521,8 +607,115 @@ private fun ExportActionPanel(
                         )
                     } else {
                         Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Excel (.xlsx)")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Excel", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstructivoChecklistCard(
+    completedSteps: Set<Int>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleStep: (Int) -> Unit
+) {
+    val progress = completedSteps.size / 13f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggleExpand)
+            .testTag("instructivo_checklist_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Checklist,
+                        contentDescription = null,
+                        tint = EmeraldSuccess
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Lista de Chequeo OFTIC (${completedSteps.size}/13)",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Anexo 2 Instructivo 006 - Documentos soporte",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = EmeraldSuccess
+            )
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    INSTRUCTIVO_006_STEPS.forEach { step ->
+                        val isChecked = completedSteps.contains(step.number)
+                        Surface(
+                            color = if (isChecked) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleStep(step.number) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { onToggleStep(step.number) }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${step.number}. ${step.title}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${step.code} • ${step.detail}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -546,6 +739,11 @@ private fun TechnicalSummaryCard(
             .toList()
             .sortedByDescending { it.second }
     }
+    val totalAcquisition = remember(items) { items.sumOf { it.acquisitionValue } }
+    val totalBook = remember(items) { items.sumOf { it.bookValue } }
+    val wipeCount = remember(items) {
+        items.count { it.wipeMethodEnum != SecureWipeMethod.NO_APLICA }
+    }
 
     Card(
         modifier = Modifier
@@ -568,7 +766,7 @@ private fun TechnicalSummaryCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Resumen Técnico Automático",
+                        text = "Resumen Técnico y Contable",
                         style = MaterialTheme.typography.titleSmall
                     )
                 }
@@ -583,6 +781,42 @@ private fun TechnicalSummaryCard(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = "Total Valor Adquisición", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = formatCurrencyDisplay(totalAcquisition),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = "Total Valor Contable", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = formatCurrencyDisplay(totalBook),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = "Con Borrado Seguro (1DT-FR-0009)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "$wipeCount de ${items.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    HorizontalDivider()
                     Text(
                         text = "Por Denominación:",
                         style = MaterialTheme.typography.labelMedium,
@@ -624,6 +858,14 @@ private fun TechnicalSummaryCard(
             }
         }
     }
+}
+
+private fun formatCurrencyDisplay(amount: Double): String {
+    val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO")).apply {
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+    }
+    return "$${nf.format(amount)}"
 }
 
 @Composable
@@ -672,7 +914,12 @@ private fun AssetItemCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "SERIE: ${item.serialNumber}",
+                            text = buildString {
+                                append("SERIE: ${item.serialNumber}")
+                                if (item.fixedAssetCode.isNotBlank()) {
+                                    append(" • AF: ${item.fixedAssetCode}")
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -723,14 +970,18 @@ private fun AssetItemCard(
                 )
             }
 
-            if (item.brandModel.isNotBlank() || item.observations.isNotBlank()) {
+            val detailsText = listOfNotNull(
+                item.brandModel.takeIf { it.isNotBlank() },
+                item.conditionEnum.label,
+                item.bookValue.takeIf { it > 0.0 }?.let { "Contable: ${formatCurrencyDisplay(it)}" },
+                item.wipeMethodEnum.takeIf { it != SecureWipeMethod.NO_APLICA }?.label,
+                item.observations.takeIf { it.isNotBlank() }
+            ).joinToString(" • ")
+
+            if (detailsText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = listOfNotNull(
-                        item.brandModel.takeIf { it.isNotBlank() },
-                        item.conditionEnum.label,
-                        item.observations.takeIf { it.isNotBlank() }
-                    ).joinToString(" • "),
+                    text = detailsText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -831,12 +1082,39 @@ private fun OfficialTablePreview(
     onItemClick: (AssetItem) -> Unit
 ) {
     val hScroll = rememberScrollState()
+    var selectedTableTab by remember { mutableIntStateOf(0) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedTableTab == 0,
+                    onClick = { selectedTableTab = 0 },
+                    label = { Text("Anexo 1: Álbum") }
+                )
+                FilterChip(
+                    selected = selectedTableTab == 1,
+                    onClick = { selectedTableTab = 1 },
+                    label = { Text("Num. 4: Consolidada") }
+                )
+                FilterChip(
+                    selected = selectedTableTab == 2,
+                    onClick = { selectedTableTab = 2 },
+                    label = { Text("Num. 6: SAP-SILOG") }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             Text(
                 text = album.entityHeader,
                 style = MaterialTheme.typography.bodySmall,
@@ -844,7 +1122,7 @@ private fun OfficialTablePreview(
                 color = Color(0xFF102033)
             )
             if (album.locationDate.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = album.locationDate,
                     style = MaterialTheme.typography.bodySmall,
@@ -852,10 +1130,16 @@ private fun OfficialTablePreview(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (album.actaNumber.isNotBlank() && album.documentTitle.contains("_______")) {
+
+            val headerSubtitle = when (selectedTableTab) {
+                0 -> if (album.actaNumber.isNotBlank() && album.documentTitle.contains("_______")) {
                     album.documentTitle.replace("_______", album.actaNumber)
-                } else album.documentTitle,
+                } else album.documentTitle
+                1 -> "NUMERAL 4 — ACTA ELECTRÓNICA CONSOLIDADA EVALUACIÓN TÉCNICA"
+                else -> "NUMERAL 6 (1DS-RS-0001) — REPORTE DE INVENTARIO SAP - SILOG ${album.sapReportDate}"
+            }
+            Text(
+                text = headerSubtitle,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF102033)
@@ -863,57 +1147,172 @@ private fun OfficialTablePreview(
             Spacer(modifier = Modifier.height(10.dp))
 
             Column(modifier = Modifier.horizontalScroll(hScroll)) {
-                // Header Row matching #D6DCE5 from Word template
-                Row(
-                    modifier = Modifier
-                        .background(Color(0xFFD6DCE5))
-                        .border(1.dp, Color(0xFF334155))
-                ) {
-                    TableHeaderCell("No.", 46.dp)
-                    TableHeaderCell("DENOMINACIÓN\nDEL ACTIVO FIJO", 130.dp)
-                    TableHeaderCell("NÚMERO DE\nSERIE", 120.dp)
-                    TableHeaderCell("FOTO NÚMERO DE\nINVENTARIO", 150.dp)
-                    TableHeaderCell("FOTO ACTIVO\nFIJO", 150.dp)
-                }
-
-                items.forEach { item ->
-                    Row(
-                        modifier = Modifier
-                            .border(0.5.dp, Color(0xFF475569))
-                            .clickable { onItemClick(item) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TableBodyCell(item.orderIndex.toString(), 46.dp)
-                        TableBodyCell(item.assetName, 130.dp, bold = true)
-                        TableBodyCell(item.serialNumber, 120.dp)
-                        Box(
+                when (selectedTableTab) {
+                    0 -> {
+                        Row(
                             modifier = Modifier
-                                .width(150.dp)
-                                .height(108.dp)
-                                .border(0.5.dp, Color(0xFF94A3B8))
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center
+                                .background(Color(0xFFD6DCE5))
+                                .border(1.dp, Color(0xFF334155))
                         ) {
-                            AssetPhotoImage(
-                                localPath = item.inventoryPhotoLocalPath,
-                                base64Backup = item.inventoryPhotoBase64,
-                                contentDescription = "Foto Inventario ${item.orderIndex}",
-                                modifier = Modifier.fillMaxSize()
+                            TableHeaderCell("No.", 46.dp)
+                            TableHeaderCell("DENOMINACIÓN\nDEL ACTIVO FIJO", 130.dp)
+                            TableHeaderCell("NÚMERO DE\nSERIE", 120.dp)
+                            TableHeaderCell("FOTO NÚMERO DE\nINVENTARIO", 150.dp)
+                            TableHeaderCell("FOTO ACTIVO\nFIJO", 150.dp)
+                        }
+
+                        items.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .border(0.5.dp, Color(0xFF475569))
+                                    .clickable { onItemClick(item) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TableBodyCell(item.orderIndex.toString(), 46.dp)
+                                TableBodyCell(item.assetName, 130.dp, bold = true)
+                                TableBodyCell(item.serialNumber, 120.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .width(150.dp)
+                                        .height(108.dp)
+                                        .border(0.5.dp, Color(0xFF94A3B8))
+                                        .padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AssetPhotoImage(
+                                        localPath = item.inventoryPhotoLocalPath,
+                                        base64Backup = item.inventoryPhotoBase64,
+                                        contentDescription = "Foto Inventario ${item.orderIndex}",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(150.dp)
+                                        .height(108.dp)
+                                        .border(0.5.dp, Color(0xFF94A3B8))
+                                        .padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AssetPhotoImage(
+                                        localPath = item.assetPhotoLocalPath,
+                                        base64Backup = item.assetPhotoBase64,
+                                        contentDescription = "Foto Activo ${item.orderIndex}",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xFFD6DCE5))
+                                .border(1.dp, Color(0xFF334155))
+                        ) {
+                            TableHeaderCell("No.", 44.dp)
+                            TableHeaderCell("ACTIVO FIJO", 105.dp)
+                            TableHeaderCell("DENOMINACIÓN\nACTIVO FIJO", 130.dp)
+                            TableHeaderCell("DESCRIPCIÓN\nACCESORIOS", 145.dp)
+                            TableHeaderCell("No. SERIE", 110.dp)
+                            TableHeaderCell("No. INVENTARIO", 110.dp)
+                            TableHeaderCell("VALOR\nCONTABLE", 115.dp)
+                        }
+
+                        items.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .border(0.5.dp, Color(0xFF475569))
+                                    .clickable { onItemClick(item) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TableBodyCell(item.orderIndex.toString(), 44.dp, height = 64.dp)
+                                TableBodyCell(item.fixedAssetCode.ifBlank { "-" }, 105.dp, height = 64.dp)
+                                TableBodyCell(item.assetName, 130.dp, bold = true, height = 64.dp)
+                                TableBodyCell(
+                                    item.accessoriesDescription.ifBlank { item.brandModel }.ifBlank { "-" },
+                                    145.dp,
+                                    height = 64.dp
+                                )
+                                TableBodyCell(item.serialNumber, 110.dp, height = 64.dp)
+                                TableBodyCell(item.inventoryPlate.ifBlank { "-" }, 110.dp, height = 64.dp)
+                                TableBodyCell(formatCurrencyDisplay(item.bookValue), 115.dp, bold = true, height = 64.dp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xFFE2E8F0))
+                                .border(0.5.dp, Color(0xFF334155)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TableBodyCell("", 44.dp, height = 44.dp)
+                            TableBodyCell("", 105.dp, height = 44.dp)
+                            TableBodyCell("TOTAL", 130.dp, bold = true, height = 44.dp)
+                            TableBodyCell("${items.size} elementos", 145.dp, height = 44.dp)
+                            TableBodyCell("", 110.dp, height = 44.dp)
+                            TableBodyCell("", 110.dp, height = 44.dp)
+                            TableBodyCell(
+                                formatCurrencyDisplay(items.sumOf { it.bookValue }),
+                                115.dp,
+                                bold = true,
+                                height = 44.dp
                             )
                         }
-                        Box(
+                    }
+
+                    else -> {
+                        Row(
                             modifier = Modifier
-                                .width(150.dp)
-                                .height(108.dp)
-                                .border(0.5.dp, Color(0xFF94A3B8))
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center
+                                .background(Color(0xFFD6DCE5))
+                                .border(1.dp, Color(0xFF334155))
                         ) {
-                            AssetPhotoImage(
-                                localPath = item.assetPhotoLocalPath,
-                                base64Backup = item.assetPhotoBase64,
-                                contentDescription = "Foto Activo ${item.orderIndex}",
-                                modifier = Modifier.fillMaxSize()
+                            TableHeaderCell("No.", 44.dp)
+                            TableHeaderCell("DENOMINACIÓN", 135.dp)
+                            TableHeaderCell("NÚMERO DE\nSERIE", 115.dp)
+                            TableHeaderCell("NÚMERO DE\nINVENTARIO", 115.dp)
+                            TableHeaderCell("VALOR\nADQUISICIÓN", 120.dp)
+                            TableHeaderCell("VALOR\nCONTABLE", 120.dp)
+                        }
+
+                        items.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .border(0.5.dp, Color(0xFF475569))
+                                    .clickable { onItemClick(item) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TableBodyCell(item.orderIndex.toString(), 44.dp, height = 64.dp)
+                                TableBodyCell(item.assetName, 135.dp, bold = true, height = 64.dp)
+                                TableBodyCell(item.serialNumber, 115.dp, height = 64.dp)
+                                TableBodyCell(item.inventoryPlate.ifBlank { "-" }, 115.dp, height = 64.dp)
+                                TableBodyCell(formatCurrencyDisplay(item.acquisitionValue), 120.dp, height = 64.dp)
+                                TableBodyCell(formatCurrencyDisplay(item.bookValue), 120.dp, bold = true, height = 64.dp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xFFE2E8F0))
+                                .border(0.5.dp, Color(0xFF334155)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TableBodyCell("", 44.dp, height = 44.dp)
+                            TableBodyCell("VALOR TOTAL", 135.dp, bold = true, height = 44.dp)
+                            TableBodyCell("", 115.dp, height = 44.dp)
+                            TableBodyCell("", 115.dp, height = 44.dp)
+                            TableBodyCell(
+                                formatCurrencyDisplay(items.sumOf { it.acquisitionValue }),
+                                120.dp,
+                                bold = true,
+                                height = 44.dp
+                            )
+                            TableBodyCell(
+                                formatCurrencyDisplay(items.sumOf { it.bookValue }),
+                                120.dp,
+                                bold = true,
+                                height = 44.dp
                             )
                         }
                     }
@@ -947,12 +1346,13 @@ private fun TableHeaderCell(text: String, width: androidx.compose.ui.unit.Dp) {
 private fun TableBodyCell(
     text: String,
     width: androidx.compose.ui.unit.Dp,
-    bold: Boolean = false
+    bold: Boolean = false,
+    height: androidx.compose.ui.unit.Dp = 108.dp
 ) {
     Box(
         modifier = Modifier
             .width(width)
-            .height(108.dp)
+            .height(height)
             .border(0.5.dp, Color(0xFF94A3B8))
             .padding(6.dp),
         contentAlignment = Alignment.Center

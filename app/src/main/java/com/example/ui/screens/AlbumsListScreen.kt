@@ -30,8 +30,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
@@ -42,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -325,7 +329,7 @@ fun AlbumsListScreen(
         CreateAlbumDialog(
             isBusy = isBusy,
             onDismiss = { showCreateDialog = false },
-            onConfirm = { header, locDate, actaNo, title, unit, officer ->
+            onConfirm = { header, locDate, actaNo, title, unit, officer, resNo, guticChief, warehouseKeeper, envManager, sapDate ->
                 viewModel.createAlbum(
                     entityHeader = header,
                     locationDate = locDate,
@@ -333,6 +337,11 @@ fun AlbumsListScreen(
                     documentTitle = title,
                     warehouseUnit = unit,
                     responsibleOfficer = officer,
+                    resolutionNumber = resNo,
+                    guticChief = guticChief,
+                    warehouseKeeper = warehouseKeeper,
+                    environmentalManager = envManager,
+                    sapReportDate = sapDate,
                     onSuccess = { newId ->
                         showCreateDialog = false
                         onOpenAlbum(newId)
@@ -567,12 +576,16 @@ private fun AlbumSummaryCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            val completedSteps = album.completedStepsSet().size
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Inventory2,
                         contentDescription = null,
@@ -585,6 +598,21 @@ private fun AlbumSummaryCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (completedSteps > 0) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            imageVector = Icons.Filled.Checklist,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "$completedSteps/13 doc.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldSuccess
+                        )
+                    }
                     if (album.warehouseUnit.isNotBlank()) {
                         Text(
                             text = "  •  ${album.warehouseUnit}",
@@ -669,12 +697,20 @@ fun CreateAlbumDialog(
         actaNo: String,
         title: String,
         unit: String,
-        officer: String
+        officer: String,
+        resolutionNumber: String,
+        guticChief: String,
+        warehouseKeeper: String,
+        environmentalManager: String,
+        sapReportDate: String
     ) -> Unit
 ) {
     val todayFormatted = remember {
         val fmt = SimpleDateFormat("dd 'de' MMMM 'del' yyyy", Locale.forLanguageTag("es-CO"))
         "San Luis Tolima, ${fmt.format(Date())}"
+    }
+    val todayShort = remember {
+        SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("es-CO")).format(Date())
     }
     var entityHeader by remember {
         mutableStateOf(initialAlbum?.entityHeader ?: Album.DEFAULT_ENTITY_HEADER)
@@ -693,6 +729,31 @@ fun CreateAlbumDialog(
     }
     var responsibleOfficer by remember {
         mutableStateOf(initialAlbum?.responsibleOfficer ?: "")
+    }
+    var resolutionNumber by remember {
+        mutableStateOf(initialAlbum?.resolutionNumber ?: "")
+    }
+    var sapReportDate by remember {
+        mutableStateOf(initialAlbum?.sapReportDate?.ifBlank { todayShort } ?: todayShort)
+    }
+    var guticChief by remember {
+        mutableStateOf(initialAlbum?.guticChief ?: "")
+    }
+    var warehouseKeeper by remember {
+        mutableStateOf(initialAlbum?.warehouseKeeper ?: "")
+    }
+    var environmentalManager by remember {
+        mutableStateOf(initialAlbum?.environmentalManager ?: "")
+    }
+    var showInstructivoFields by remember {
+        mutableStateOf(
+            initialAlbum != null && (
+                initialAlbum.resolutionNumber.isNotBlank() ||
+                    initialAlbum.guticChief.isNotBlank() ||
+                    initialAlbum.warehouseKeeper.isNotBlank() ||
+                    initialAlbum.environmentalManager.isNotBlank()
+                )
+        )
     }
 
     AlertDialog(
@@ -733,14 +794,79 @@ fun CreateAlbumDialog(
                 OutlinedTextField(
                     value = responsibleOfficer,
                     onValueChange = { responsibleOfficer = it },
-                    label = { Text("Responsable / Técnico (Opcional)") },
+                    label = { Text("Técnico / Responsable TIC (Opc.)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showInstructivoFields = !showInstructivoFields }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Resolución SAP y Firmantes (Instructivo 006)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = if (showInstructivoFields) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                if (showInstructivoFields) {
+                    OutlinedTextField(
+                        value = resolutionNumber,
+                        onValueChange = { resolutionNumber = it },
+                        label = { Text("No. Resolución de Baja (1DS-RS-0001)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = sapReportDate,
+                        onValueChange = { sapReportDate = it },
+                        label = { Text("Fecha Reporte SAP - SILOG (dd/mm/aaaa)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = guticChief,
+                        onValueChange = { guticChief = it },
+                        label = { Text("Jefe / Responsable GUTIC (Firma)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = warehouseKeeper,
+                        onValueChange = { warehouseKeeper = it },
+                        label = { Text("Almacenista GUTIC / Intendencia (Firma)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = environmentalManager,
+                        onValueChange = { environmentalManager = it },
+                        label = { Text("Empresa Gestora Ambiental (Num. 12)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    HorizontalDivider()
+                }
+
                 OutlinedTextField(
                     value = entityHeader,
                     onValueChange = { entityHeader = it },
-                    label = { Text("Encabezado Institucional (Word)") },
+                    label = { Text("Encabezado Institucional (Word / PDF)") },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
@@ -765,7 +891,12 @@ fun CreateAlbumDialog(
                         actaNumber,
                         documentTitle,
                         warehouseUnit,
-                        responsibleOfficer
+                        responsibleOfficer,
+                        resolutionNumber,
+                        guticChief,
+                        warehouseKeeper,
+                        environmentalManager,
+                        sapReportDate
                     )
                 },
                 modifier = Modifier.testTag("confirm_album_button")

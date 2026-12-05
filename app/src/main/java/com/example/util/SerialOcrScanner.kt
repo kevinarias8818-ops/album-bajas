@@ -15,6 +15,7 @@ data class OcrScanResult(
     val suggestedSerial: String = "",
     val candidateSerials: List<String> = emptyList(),
     val suggestedInventoryPlate: String = "",
+    val suggestedFixedAssetCode: String = "",
     val suggestedBrandModel: String = "",
     val suggestedAssetName: String = "",
     val rawText: String = ""
@@ -25,7 +26,7 @@ object SerialOcrScanner {
         "LENOVO", "HP", "HEWLETT", "DELL", "EPSON", "SAMSUNG", "ACER",
         "ASUS", "LG", "CISCO", "APC", "LEXMARK", "CANON", "BROTHER",
         "TOSHIBA", "APPLE", "MICROSOFT", "PANASONIC", "SONY", "LOGITECH",
-        "RICOH", "XEROX", "KYOCERA", "HONEYWELL", "ZEBRA", "HIKVISION"
+        "RICOH", "XEROX", "KYOCERA", "HONEYWELL", "ZEBRA", "HIKVISION", "MOTOROLA"
     )
 
     private val ASSET_KEYWORDS = listOf(
@@ -35,6 +36,7 @@ object SerialOcrScanner {
         "IMPRESORA" to listOf("PRINTER", "LASERJET", "DESKJET", "ECOTANK", "IMPRESORA", "MULTIFUNCIONAL"),
         "UPS" to listOf("UPS", "APC", "BACK-UPS", "SMART-UPS", "REGULADOR"),
         "SWITCH" to listOf("SWITCH", "CATALYST", "ROUTER", "ACCESS POINT"),
+        "RADIO DE COMUNICACIONES" to listOf("MOTOROLA", "XTS", "APX", "DGP", "RADIO", "TRANSCEIVER"),
         "ESCÁNER" to listOf("SCANNER", "ESCANER", "SCANJET"),
         "PROYECTOR" to listOf("PROJECTOR", "PROYECTOR", "VIDEOBEAM")
     )
@@ -65,9 +67,9 @@ object SerialOcrScanner {
                     }
                 }
 
-                // 2. Look for explicit Serial labels in OCR lines
+                // 2. Look for explicit Serial / Service Tag labels in OCR lines
                 val serialRegex = Regex(
-                    "(?i)(?:S/N|SN|SERIAL(?:\\s*NO\\.?)?|NRO\\.?\\s*SERIE|NO\\.?\\s*SERIE|SERIE)\\s*[:#\\-]?\\s*([A-Z0-9\\-]{5,24})"
+                    "(?i)(?:SERVICE\\s*TAG|S/T|S/N|SN|SERIAL(?:\\s*NO\\.?)?|NRO\\.?\\s*SERIE|NO\\.?\\s*SERIE|SERIE)\\s*[:#\\-]?\\s*([A-Z0-9\\-]{5,24})"
                 )
                 serialRegex.findAll(rawText).forEach { match ->
                     val token = match.groupValues.getOrNull(1)?.trim()?.uppercase()
@@ -76,13 +78,21 @@ object SerialOcrScanner {
                     }
                 }
 
-                // 3. Look for plate/inventory labels
+                // 3. Look for plate/inventory labels and Policía Nacional 1000... SAP numbers
                 val plateRegex = Regex(
-                    "(?i)(?:INVENTARIO|PLACA|ACTIVO|INV)\\s*[:#\\-]?\\s*([A-Z0-9\\-]{4,20})"
+                    "(?i)(?:INVENTARIO|NO\\.?\\s*INV|PLACA|INV)\\s*[:#\\-]?\\s*([A-Z0-9\\-]{4,20})"
                 )
                 val plateMatch = plateRegex.find(rawText)?.groupValues?.getOrNull(1)?.trim()?.uppercase().orEmpty()
 
-                // 4. Fallback alphanumeric tokens containing both letters and digits (typical S/N like V801267676)
+                val fixedAssetRegex = Regex(
+                    "(?i)(?:ACTIVO\\s*FIJO|SAP|COD\\.?\\s*ACTIVO)\\s*[:#\\-]?\\s*([0-9]{6,14})"
+                )
+                val sapLongDigitRegex = Regex("\\b(?:1000|2000)[0-9]{5,11}\\b")
+                val fixedAssetMatch = fixedAssetRegex.find(rawText)?.groupValues?.getOrNull(1)?.trim()
+                    ?: sapLongDigitRegex.find(rawText)?.value
+                    ?: barcodeValues.firstOrNull { it.matches(Regex("^(?:1000|2000)[0-9]{5,11}$")) }.orEmpty()
+
+                // 4. Fallback alphanumeric tokens containing both letters and digits
                 val alphaNumTokenRegex = Regex("\\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{7,18}\\b")
                 alphaNumTokenRegex.findAll(rawText.uppercase()).forEach { match ->
                     val value = match.value
@@ -104,7 +114,8 @@ object SerialOcrScanner {
                 OcrScanResult(
                     suggestedSerial = candidateList.firstOrNull().orEmpty(),
                     candidateSerials = candidateList,
-                    suggestedInventoryPlate = plateMatch,
+                    suggestedInventoryPlate = plateMatch.ifBlank { fixedAssetMatch },
+                    suggestedFixedAssetCode = fixedAssetMatch,
                     suggestedBrandModel = detectedBrand,
                     suggestedAssetName = detectedAsset,
                     rawText = rawText

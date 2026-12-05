@@ -4,11 +4,14 @@ import android.content.Context
 import com.example.data.model.Album
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.INSTRUCTIVO_006_STEPS
+import com.example.data.model.SecureWipeMethod
 import com.example.util.PhotoStorageManager
 import com.example.util.ResolvedImageData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,6 +127,22 @@ object WordDocxExporter {
         return wEmu to hEmu
     }
 
+    private fun formatCurrencyCo(value: Double): String {
+        val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO")).apply {
+            minimumFractionDigits = 2
+            maximumFractionDigits = 2
+        }
+        return "$${nf.format(value)}"
+    }
+
+    private fun formatNumberCo(value: Double): String {
+        val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO")).apply {
+            minimumFractionDigits = 2
+            maximumFractionDigits = 2
+        }
+        return nf.format(value)
+    }
+
     private fun buildContentTypesXml(): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -187,7 +206,9 @@ object WordDocxExporter {
         )
         sb.append("<w:body>")
 
-        // 1. Institutional Header Block (Borderless 2-col layout if logo exists, else clean text lines)
+        // =========================================================================
+        // SECCIÓN 1: ANEXO 1 ACTA DE EVALUACIÓN TÉCNICA - ÁLBUM FOTOGRÁFICO (Pág. 6)
+        // =========================================================================
         val headerLines = album.entityHeader.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (logoMedia != null) {
             sb.append("""<w:tbl><w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="9300"/></w:tblGrid><w:tr>""")
@@ -203,12 +224,10 @@ object WordDocxExporter {
             }
         }
 
-        // 2. Date & Location
         if (album.locationDate.isNotBlank()) {
             sb.append(buildTextParagraph(album.locationDate, bold = false, fontSizeHalfPts = 20, spacingBefore = 120, spacingAfter = 100))
         }
 
-        // 3. Document Title (ANEXO 1 ACTA...)
         val resolvedTitle = if (album.actaNumber.isNotBlank() && album.documentTitle.contains("_______")) {
             album.documentTitle.replace("_______", album.actaNumber)
         } else {
@@ -216,9 +235,304 @@ object WordDocxExporter {
         }
         sb.append(buildTextParagraph(resolvedTitle, bold = true, fontSizeHalfPts = 20, justify = true, spacingAfter = 140))
 
-        // 4. Main Photographic Album Table (matching exact columns in user's reference)
-        // Total content width = 10800 dxa (Letter 12240 - 2*720 margins)
+        // Tabla 5 columnas exactas del Álbum Fotográfico (Anexo 1 pág. 6)
         val colWidths = listOf(600, 2000, 1800, 3200, 3200)
+        sb.append(tableStartXml(colWidths))
+        sb.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
+        listOf(
+            "No.",
+            "DENOMINACIÓN DEL ACTIVO FIJO",
+            "NÚMERO DE SERIE",
+            "FOTO NÚMERO DE INVENTARIO",
+            "FOTO ACTIVO FIJO"
+        ).forEachIndexed { colIdx, title ->
+            sb.append(buildShadedCell(colWidths[colIdx], title, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+
+        items.forEachIndexed { idx, item ->
+            val (invMedia, actMedia) = itemMediaPairs[idx]
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(colWidths[0], item.orderIndex.toString(), bold = false, fontSizeHalfPts = 18))
+            sb.append(buildCenteredCell(colWidths[1], item.assetName, bold = true, fontSizeHalfPts = 18))
+            sb.append(buildCenteredCell(colWidths[2], item.serialNumber, bold = false, fontSizeHalfPts = 17))
+            sb.append(
+                """<w:tc><w:tcPr><w:tcW w:w="${colWidths[3]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>""" +
+                    """<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${buildDrawingRun(invMedia)}</w:p></w:tc>"""
+            )
+            sb.append(
+                """<w:tc><w:tcPr><w:tcW w:w="${colWidths[4]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>""" +
+                    """<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${buildDrawingRun(actMedia)}</w:p></w:tc>"""
+            )
+            sb.append("</w:tr>")
+        }
+        sb.append("</w:tbl>")
+
+        sb.append(
+            buildSignatureBlock(
+                listOf(
+                    (album.guticChief.ifBlank { "___________________________" }) to "Jefe / Responsable GUTIC",
+                    (album.warehouseKeeper.ifBlank { "___________________________" }) to "Almacenista GUTIC o de Intendencia",
+                    (album.responsibleOfficer.ifBlank { "___________________________" }) to "Técnico / Responsable TIC"
+                )
+            )
+        )
+
+        // =========================================================================
+        // SECCIÓN 2: NUMERAL 4 - ACTA ELECTRÓNICA CONSOLIDADA (Pág. 5 Instructivo 006)
+        // =========================================================================
+        sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
+        sb.append(buildTextParagraph("ACTA ELECTRÓNICA CONSOLIDADA - EVALUACIÓN TÉCNICA (INSTRUCTIVO 006 NUM. 4)", bold = true, fontSizeHalfPts = 22, align = "center", spacingAfter = 100))
+        val unitLabel = album.warehouseUnit.ifBlank { "almacén del Grupo de Tecnologías de la Información y las Comunicaciones" }
+        sb.append(
+            buildTextParagraph(
+                "OBJETO: Verificación y evaluación técnica de un material eléctrico y electrónico inservible y obsoleto que se encuentra en $unitLabel.",
+                bold = false,
+                fontSizeHalfPts = 19,
+                justify = true,
+                spacingAfter = 120
+            )
+        )
+
+        val num4Widths = listOf(550, 1400, 1900, 2450, 1550, 1450, 1500)
+        sb.append(tableStartXml(num4Widths))
+        sb.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
+        listOf(
+            "No.",
+            "ACTIVO FIJO",
+            "DENOMINACIÓN DEL ACTIVO FIJO",
+            "DESCRIPCIÓN ADICIONAL - ACCESORIOS",
+            "No. SERIE",
+            "No. INVENTARIO",
+            "VALOR CONTABLE"
+        ).forEachIndexed { idx, title ->
+            sb.append(buildShadedCell(num4Widths[idx], title, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+
+        var totalBookValue = 0.0
+        var totalAcqValue = 0.0
+        items.forEach { item ->
+            totalBookValue += item.bookValue
+            totalAcqValue += item.acquisitionValue
+            val extraDesc = buildString {
+                if (item.brandModel.isNotBlank()) append(item.brandModel)
+                if (item.accessoriesDescription.isNotBlank()) {
+                    if (isNotEmpty()) append(" - ")
+                    append(item.accessoriesDescription)
+                }
+                if (isEmpty()) append("-")
+            }
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(num4Widths[0], item.orderIndex.toString(), false, 16))
+            sb.append(buildCenteredCell(num4Widths[1], item.fixedAssetCode.ifBlank { "-" }, false, 16))
+            sb.append(buildCenteredCell(num4Widths[2], item.assetName, true, 16))
+            sb.append(buildCenteredCell(num4Widths[3], extraDesc, false, 15))
+            sb.append(buildCenteredCell(num4Widths[4], item.serialNumber, false, 15))
+            sb.append(buildCenteredCell(num4Widths[5], item.inventoryPlate.ifBlank { "-" }, false, 15))
+            sb.append(buildCenteredCell(num4Widths[6], formatCurrencyCo(item.bookValue), false, 16))
+            sb.append("</w:tr>")
+        }
+        sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        sb.append("""<w:tc><w:tcPr><w:tcW w:w="${num4Widths.take(6).sum()}" w:type="dxa"/><w:gridSpan w:val="6"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:vAlign w:val="center"/></w:tcPr>""" +
+            buildTextParagraph("TOTAL", bold = true, fontSizeHalfPts = 17, align = "right", spacingAfter = 0) +
+            "</w:tc>")
+        sb.append(buildShadedCell(num4Widths[6], formatCurrencyCo(totalBookValue), "F1F5F9", bold = true))
+        sb.append("</w:tr></w:tbl>")
+
+        sb.append(
+            buildSignatureBlock(
+                listOf(
+                    (album.guticChief.ifBlank { "___________________________" }) to "Jefe GUTIC",
+                    (album.warehouseKeeper.ifBlank { "___________________________" }) to "Almacenista GUTIC o Intendencia",
+                    (album.responsibleOfficer.ifBlank { "___________________________" }) to "Técnico o Responsable TIC"
+                )
+            )
+        )
+
+        // =========================================================================
+        // SECCIÓN 3: NUMERAL 6 - LISTADO DE BIENES SAP - SILOG (Resolución 1DS-RS-0001)
+        // =========================================================================
+        sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
+        sb.append(buildTextParagraph("LISTADO DE BIENES - RESOLUCIÓN DE BAJA (FORMATO 1DS-RS-0001 / NUM. 6)", bold = true, fontSizeHalfPts = 22, align = "center", spacingAfter = 80))
+        val sapDateLabel = album.sapReportDate.ifBlank { album.locationDate.ifBlank { "día/mes/año" } }
+
+        val num6Widths = listOf(600, 2600, 2000, 1900, 1850, 1850)
+        sb.append(tableStartXml(num6Widths))
+        sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        sb.append(
+            """<w:tc><w:tcPr><w:tcW w:w="10800" w:type="dxa"/><w:gridSpan w:val="6"/><w:shd w:val="clear" w:color="auto" w:fill="CBD5E1"/><w:vAlign w:val="center"/></w:tcPr>""" +
+                buildTextParagraph("REPORTE DE INVENTARIO DEL SISTEMA SAP - SILOG del $sapDateLabel", bold = true, fontSizeHalfPts = 18, align = "center", spacingAfter = 0) +
+                "</w:tc>"
+        )
+        sb.append("</w:tr>")
+        sb.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
+        listOf(
+            "No.",
+            "DENOMINACIÓN",
+            "NÚMERO DE SERIE",
+            "NÚMERO DE INVENTARIO",
+            "VALOR ADQUISICIÓN",
+            "VALOR CONTABLE"
+        ).forEachIndexed { idx, title ->
+            sb.append(buildShadedCell(num6Widths[idx], title, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+        items.forEach { item ->
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(num6Widths[0], item.orderIndex.toString(), false, 16))
+            sb.append(buildCenteredCell(num6Widths[1], item.assetName, true, 16))
+            sb.append(buildCenteredCell(num6Widths[2], item.serialNumber, false, 16))
+            sb.append(buildCenteredCell(num6Widths[3], item.inventoryPlate.ifBlank { "-" }, false, 16))
+            sb.append(buildCenteredCell(num6Widths[4], formatNumberCo(item.acquisitionValue), false, 16))
+            sb.append(buildCenteredCell(num6Widths[5], formatNumberCo(item.bookValue), false, 16))
+            sb.append("</w:tr>")
+        }
+        sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        sb.append(
+            """<w:tc><w:tcPr><w:tcW w:w="${num6Widths.take(4).sum()}" w:type="dxa"/><w:gridSpan w:val="4"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:vAlign w:val="center"/></w:tcPr>""" +
+                buildTextParagraph("VALOR TOTAL", bold = true, fontSizeHalfPts = 17, align = "right", spacingAfter = 0) +
+                "</w:tc>"
+        )
+        sb.append(buildShadedCell(num6Widths[4], formatNumberCo(totalAcqValue), "F1F5F9", bold = true))
+        sb.append(buildShadedCell(num6Widths[5], formatNumberCo(totalBookValue), "F1F5F9", bold = true))
+        sb.append("</w:tr></w:tbl>")
+
+        // =========================================================================
+        // SECCIÓN 4: NUMERAL 12 - ACTA DE ENTREGA DE RAEE A GESTORA AMBIENTAL (Pág. 8-9)
+        // =========================================================================
+        sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
+        sb.append(buildTextParagraph("ACTA DE ENTREGA DE ELEMENTOS RAEE PARA DISPOSICIÓN FINAL (NUM. 12)", bold = true, fontSizeHalfPts = 22, align = "center", spacingAfter = 100))
+        val resText = album.resolutionNumber.ifBlank { "Resolución No. xxxx del día/mes/año" }
+        val gestoraText = album.environmentalManager.ifBlank { "(nombre completo de empresa Gestora Ambiental)" }
+        sb.append(
+            buildTextParagraph(
+                "OBJETO: Que trata de la entrega de bienes inservibles para disposición final, autorizados mediante $resText, pertenecientes a los inventarios de la Unidad Policial, con el fin de dar trámite para disposición final a dichos bienes, según acuerdo de cooperación o contrato celebrado entre la Policía Nacional y $gestoraText, teniendo en cuenta la Resolución No. 05884 del 27/12/2019.",
+                bold = false,
+                fontSizeHalfPts = 18,
+                justify = true,
+                spacingAfter = 120
+            )
+        )
+
+        val num12Widths = listOf(650, 3150, 2400, 2300, 2300)
+        sb.append(tableStartXml(num12Widths))
+        sb.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
+        listOf("No.", "DENOMINACIÓN", "No. SERIE", "No. INVENTARIO", "VALOR DE ADQUISICIÓN").forEachIndexed { idx, title ->
+            sb.append(buildShadedCell(num12Widths[idx], title, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+        items.forEach { item ->
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(num12Widths[0], item.orderIndex.toString(), false, 16))
+            sb.append(buildCenteredCell(num12Widths[1], item.assetName, true, 16))
+            sb.append(buildCenteredCell(num12Widths[2], item.serialNumber, false, 16))
+            sb.append(buildCenteredCell(num12Widths[3], item.inventoryPlate.ifBlank { "-" }, false, 16))
+            sb.append(buildCenteredCell(num12Widths[4], formatCurrencyCo(item.acquisitionValue), false, 16))
+            sb.append("</w:tr>")
+        }
+        sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        sb.append(
+            """<w:tc><w:tcPr><w:tcW w:w="${num12Widths.take(4).sum()}" w:type="dxa"/><w:gridSpan w:val="4"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:vAlign w:val="center"/></w:tcPr>""" +
+                buildTextParagraph("TOTAL VALOR ADQUISICIÓN", bold = true, fontSizeHalfPts = 17, align = "right", spacingAfter = 0) +
+                "</w:tc>"
+        )
+        sb.append(buildShadedCell(num12Widths[4], formatCurrencyCo(totalAcqValue), "F1F5F9", bold = true))
+        sb.append("</w:tr></w:tbl>")
+
+        sb.append(
+            buildSignatureBlock(
+                listOf(
+                    (album.warehouseKeeper.ifBlank { "___________________________" }) to "Almacenista GUTIC o Intendencia",
+                    (album.responsibleOfficer.ifBlank { "___________________________" }) to "Técnico TIC / Gestor Ambiental",
+                    gestoraText to "Empresa Gestora Ambiental RAEE"
+                )
+            )
+        )
+
+        // =========================================================================
+        // SECCIÓN 5: REPORTE TÉCNICO DETALLADO, BORRADO SEGURO Y CHECKLIST INSTRUCTIVO 006
+        // =========================================================================
+        sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
+        sb.append(buildTextParagraph("REPORTE TÉCNICO DETALLADO, BORRADO SEGURO Y CUMPLIMIENTO INSTRUCTIVO 006", bold = true, fontSizeHalfPts = 22, align = "center", spacingAfter = 140))
+
+        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("es-CO")).format(Date())
+        sb.append(buildTextParagraph("Acta / Referencia: ${album.actaNumber.ifBlank { "Sin número asignado" }}", bold = false, fontSizeHalfPts = 19, spacingAfter = 35))
+        sb.append(buildTextParagraph("Resolución de Baja: ${album.resolutionNumber.ifBlank { "Pendiente" }}", bold = false, fontSizeHalfPts = 19, spacingAfter = 35))
+        sb.append(buildTextParagraph("Unidad / Bodega: ${album.warehouseUnit.ifBlank { "No especificada" }}", bold = false, fontSizeHalfPts = 19, spacingAfter = 35))
+        sb.append(buildTextParagraph("Total de Activos Fijos Registrados: ${items.size} | Valor Contable: ${formatCurrencyCo(totalBookValue)} | Valor Adquisición: ${formatCurrencyCo(totalAcqValue)}", bold = true, fontSizeHalfPts = 19, spacingAfter = 35))
+        sb.append(buildTextParagraph("Fecha de generación automática: $generatedDate", bold = false, fontSizeHalfPts = 18, spacingAfter = 140))
+
+        // 5.1 Consolidado por estado técnico
+        sb.append(buildTextParagraph("1. Consolidado por Estado Técnico", bold = true, fontSizeHalfPts = 20, spacingAfter = 80))
+        val condWidths = listOf(5400, 5400)
+        sb.append(tableStartXml(condWidths))
+        sb.append("<w:tr>")
+        sb.append(buildShadedCell(condWidths[0], "ESTADO TÉCNICO", "D6DCE5", bold = true))
+        sb.append(buildShadedCell(condWidths[1], "CANTIDAD", "D6DCE5", bold = true))
+        sb.append("</w:tr>")
+        ConditionState.entries.forEach { state ->
+            val count = items.count { it.conditionEnum == state }
+            sb.append("<w:tr>")
+            sb.append(buildCenteredCell(condWidths[0], state.label, bold = false, fontSizeHalfPts = 18))
+            sb.append(buildCenteredCell(condWidths[1], count.toString(), bold = true, fontSizeHalfPts = 18))
+            sb.append("</w:tr>")
+        }
+        sb.append("</w:tbl>")
+
+        // 5.2 Borrado Seguro (1DT-FR-0008 / 1DT-FR-0009) y Detalle Técnico
+        sb.append(buildTextParagraph("2. Detalle Técnico y Borrado Seguro de Información (1DT-FR-0008 / 1DT-FR-0009)", bold = true, fontSizeHalfPts = 20, spacingBefore = 160, spacingAfter = 80))
+        val detWidths = listOf(500, 1700, 1600, 1900, 1500, 1400, 2200)
+        sb.append(tableStartXml(detWidths))
+        sb.append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
+        listOf("No.", "ACTIVO", "SERIE EQUIPO", "BORRADO SEGURO", "SERIAL DISCO", "ESTADO", "OBSERVACIONES").forEachIndexed { i, h ->
+            sb.append(buildShadedCell(detWidths[i], h, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+        items.forEach { item ->
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(detWidths[0], item.orderIndex.toString(), false, 15))
+            sb.append(buildCenteredCell(detWidths[1], item.assetName, true, 15))
+            sb.append(buildCenteredCell(detWidths[2], item.serialNumber, false, 15))
+            sb.append(buildCenteredCell(detWidths[3], item.wipeMethodEnum.label, false, 15))
+            sb.append(buildCenteredCell(detWidths[4], item.storageMediumSerial.ifBlank { "-" }, false, 15))
+            sb.append(buildCenteredCell(detWidths[5], item.conditionEnum.label, false, 15))
+            sb.append(buildCenteredCell(detWidths[6], item.observations.ifBlank { "Sin observaciones" }, false, 15))
+            sb.append("</w:tr>")
+        }
+        sb.append("</w:tbl>")
+
+        // 5.3 Lista de Chequeo de los 13 Documentos Obligatorios (Anexo 2 Instructivo 006)
+        val completedSteps = album.completedStepsSet()
+        sb.append(buildTextParagraph("3. Verificación de los 13 Documentos Obligatorios (Instructivo 006 OFTIC - GUSAP - 14.7)", bold = true, fontSizeHalfPts = 20, spacingBefore = 160, spacingAfter = 80))
+        val chkWidths = listOf(600, 2300, 6100, 1800)
+        sb.append(tableStartXml(chkWidths))
+        sb.append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
+        listOf("No.", "FORMATO / SOPORTE", "DESCRIPCIÓN DEL REQUISITO", "ESTADO").forEachIndexed { i, h ->
+            sb.append(buildShadedCell(chkWidths[i], h, "D6DCE5", bold = true))
+        }
+        sb.append("</w:tr>")
+        INSTRUCTIVO_006_STEPS.forEach { step ->
+            val done = completedSteps.contains(step.number)
+            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+            sb.append(buildCenteredCell(chkWidths[0], step.number.toString(), false, 15))
+            sb.append(buildCenteredCell(chkWidths[1], step.code, true, 15))
+            sb.append(buildCenteredCell(chkWidths[2], step.title, false, 15))
+            sb.append(buildShadedCell(chkWidths[3], if (done) "COMPLETO" else "PENDIENTE", if (done) "DCFCE7" else "FEF3C7", bold = true))
+            sb.append("</w:tr>")
+        }
+        sb.append("</w:tbl>")
+
+        sb.append(
+            """<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>""" +
+                """<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr>"""
+        )
+        sb.append("</w:body></w:document>")
+        return sb.toString()
+    }
+
+    private fun tableStartXml(colWidths: List<Int>): String {
+        val sb = StringBuilder()
         sb.append("""<w:tbl><w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblBorders>""")
         sb.append("""<w:top w:val="single" w:sz="6" w:space="0" w:color="1E293B"/>""")
         sb.append("""<w:left w:val="single" w:sz="6" w:space="0" w:color="1E293B"/>""")
@@ -226,115 +540,31 @@ object WordDocxExporter {
         sb.append("""<w:right w:val="single" w:sz="6" w:space="0" w:color="1E293B"/>""")
         sb.append("""<w:insideH w:val="single" w:sz="6" w:space="0" w:color="1E293B"/>""")
         sb.append("""<w:insideV w:val="single" w:sz="6" w:space="0" w:color="1E293B"/>""")
-        sb.append("""</w:tblBorders><w:tblCellMar><w:top w:w="80" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>""")
+        sb.append("""</w:tblBorders><w:tblCellMar><w:top w:w="70" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr>""")
         sb.append("<w:tblGrid>")
         colWidths.forEach { w -> sb.append("""<w:gridCol w:w="$w"/>""") }
         sb.append("</w:tblGrid>")
+        return sb.toString()
+    }
 
-        // Repeating Header Row (<w:tblHeader/>)
-        val headers = listOf(
-            "No.",
-            "DENOMINACIÓN DEL ACTIVO FIJO",
-            "NÚMERO DE SERIE",
-            "FOTO NÚMERO DE INVENTARIO",
-            "FOTO ACTIVO FIJO"
-        )
-        sb.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
-        headers.forEachIndexed { colIdx, title ->
+    private fun buildSignatureBlock(signatories: List<Pair<String, String>>): String {
+        val count = signatories.size.coerceAtLeast(1)
+        val colW = 10800 / count
+        val sb = StringBuilder()
+        sb.append(buildTextParagraph(" ", bold = false, fontSizeHalfPts = 14, spacingBefore = 140, spacingAfter = 40))
+        sb.append("""<w:tbl><w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders></w:tblPr><w:tblGrid>""")
+        repeat(count) { sb.append("""<w:gridCol w:w="$colW"/>""") }
+        sb.append("</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        signatories.forEach { (name, role) ->
             sb.append(
-                """<w:tc><w:tcPr><w:tcW w:w="${colWidths[colIdx]}" w:type="dxa"/>""" +
-                    """<w:shd w:val="clear" w:color="auto" w:fill="D6DCE5"/>""" +
-                    """<w:vAlign w:val="center"/></w:tcPr>""" +
-                    buildTextParagraph(title, bold = true, fontSizeHalfPts = 18, align = "center", spacingAfter = 0) +
+                """<w:tc><w:tcPr><w:tcW w:w="$colW" w:type="dxa"/><w:vAlign w:val="bottom"/></w:tcPr>""" +
+                    buildTextParagraph("_________________________", bold = false, fontSizeHalfPts = 17, align = "center", spacingBefore = 180, spacingAfter = 20) +
+                    buildTextParagraph(name, bold = true, fontSizeHalfPts = 17, align = "center", spacingAfter = 10) +
+                    buildTextParagraph(role, bold = false, fontSizeHalfPts = 15, align = "center", spacingAfter = 0) +
                     "</w:tc>"
             )
         }
-        sb.append("</w:tr>")
-
-        // Item rows
-        items.forEachIndexed { idx, item ->
-            val (invMedia, actMedia) = itemMediaPairs[idx]
-            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
-
-            // Col 1: No.
-            sb.append(buildCenteredCell(colWidths[0], item.orderIndex.toString(), bold = false, fontSizeHalfPts = 18))
-            // Col 2: DENOMINACIÓN DEL ACTIVO FIJO
-            sb.append(buildCenteredCell(colWidths[1], item.assetName, bold = true, fontSizeHalfPts = 18))
-            // Col 3: NÚMERO DE SERIE
-            sb.append(buildCenteredCell(colWidths[2], item.serialNumber, bold = false, fontSizeHalfPts = 17))
-            // Col 4: FOTO NÚMERO DE INVENTARIO
-            sb.append(
-                """<w:tc><w:tcPr><w:tcW w:w="${colWidths[3]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>""" +
-                    """<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${buildDrawingRun(invMedia)}</w:p></w:tc>"""
-            )
-            // Col 5: FOTO ACTIVO FIJO
-            sb.append(
-                """<w:tc><w:tcPr><w:tcW w:w="${colWidths[4]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>""" +
-                    """<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${buildDrawingRun(actMedia)}</w:p></w:tc>"""
-            )
-
-            sb.append("</w:tr>")
-        }
-        sb.append("</w:tbl>")
-
-        // 5. Automated Detailed Technical Summary Section (on a new page)
-        sb.append("""<w:p><w:r><w:br w:type="page"/></w:r></w:p>""")
-        sb.append(buildTextParagraph("REPORTE TÉCNICO DETALLADO DE ELEMENTOS DE BAJA", bold = true, fontSizeHalfPts = 24, align = "center", spacingAfter = 140))
-
-        val generatedDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("es-CO")).format(Date())
-        sb.append(buildTextParagraph("Acta / Referencia: ${album.actaNumber.ifBlank { "Sin número asignado" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))
-        sb.append(buildTextParagraph("Unidad / Bodega: ${album.warehouseUnit.ifBlank { "No especificada" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))
-        sb.append(buildTextParagraph("Responsable: ${album.responsibleOfficer.ifBlank { "No especificado" }}", bold = false, fontSizeHalfPts = 20, spacingAfter = 40))
-        sb.append(buildTextParagraph("Total de Activos Fijos Registrados: ${items.size}", bold = true, fontSizeHalfPts = 20, spacingAfter = 40))
-        sb.append(buildTextParagraph("Fecha de generación automática: $generatedDate", bold = false, fontSizeHalfPts = 18, spacingAfter = 160))
-
-        // Summary by Denominación and Condition State
-        sb.append(buildTextParagraph("1. Consolidado por Denominación y Estado Técnico", bold = true, fontSizeHalfPts = 20, spacingAfter = 80))
-        val byCondition = ConditionState.entries.map { state ->
-            state.label to items.count { it.conditionEnum == state }
-        }
-        val condWidths = listOf(5400, 5400)
-        sb.append("""<w:tbl><w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="334155"/><w:left w:val="single" w:sz="4" w:color="334155"/><w:bottom w:val="single" w:sz="4" w:color="334155"/><w:right w:val="single" w:sz="4" w:color="334155"/><w:insideH w:val="single" w:sz="4" w:color="334155"/><w:insideV w:val="single" w:sz="4" w:color="334155"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="5400"/><w:gridCol w:w="5400"/></w:tblGrid>""")
-        sb.append("<w:tr>")
-        sb.append(buildShadedCell(condWidths[0], "ESTADO TÉCNICO", "D6DCE5", bold = true))
-        sb.append(buildShadedCell(condWidths[1], "CANTIDAD", "D6DCE5", bold = true))
-        sb.append("</w:tr>")
-        byCondition.forEach { (label, count) ->
-            sb.append("<w:tr>")
-            sb.append(buildCenteredCell(condWidths[0], label, bold = false, fontSizeHalfPts = 18))
-            sb.append(buildCenteredCell(condWidths[1], count.toString(), bold = true, fontSizeHalfPts = 18))
-            sb.append("</w:tr>")
-        }
-        sb.append("</w:tbl>")
-
-        // Detailed technical inventory list
-        sb.append(buildTextParagraph("2. Detalle Técnico Individual", bold = true, fontSizeHalfPts = 20, spacingBefore = 180, spacingAfter = 80))
-        val detWidths = listOf(600, 1800, 1800, 1600, 1500, 3500)
-        sb.append("""<w:tbl><w:tblPr><w:tblW w:w="10800" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="334155"/><w:left w:val="single" w:sz="4" w:color="334155"/><w:bottom w:val="single" w:sz="4" w:color="334155"/><w:right w:val="single" w:sz="4" w:color="334155"/><w:insideH w:val="single" w:sz="4" w:color="334155"/><w:insideV w:val="single" w:sz="4" w:color="334155"/></w:tblBorders></w:tblPr><w:tblGrid>""")
-        detWidths.forEach { sb.append("""<w:gridCol w:w="$it"/>""") }
-        sb.append("</w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr>")
-        listOf("No.", "ACTIVO", "SERIE", "MARCA / MOD.", "ESTADO", "OBSERVACIONES").forEachIndexed { i, h ->
-            sb.append(buildShadedCell(detWidths[i], h, "D6DCE5", bold = true))
-        }
-        sb.append("</w:tr>")
-        items.forEach { item ->
-            sb.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
-            sb.append(buildCenteredCell(detWidths[0], item.orderIndex.toString(), false, 16))
-            sb.append(buildCenteredCell(detWidths[1], item.assetName, true, 16))
-            sb.append(buildCenteredCell(detWidths[2], item.serialNumber, false, 16))
-            sb.append(buildCenteredCell(detWidths[3], item.brandModel.ifBlank { "N/A" }, false, 16))
-            sb.append(buildCenteredCell(detWidths[4], item.conditionEnum.label, false, 16))
-            sb.append(buildCenteredCell(detWidths[5], item.observations.ifBlank { "Sin observaciones adicionales" }, false, 16))
-            sb.append("</w:tr>")
-        }
-        sb.append("</w:tbl>")
-
-        // Page setup (Letter size with 0.5" margins)
-        sb.append(
-            """<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>""" +
-                """<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr>"""
-        )
-        sb.append("</w:body></w:document>")
+        sb.append("</w:tr></w:tbl>")
         return sb.toString()
     }
 
@@ -369,7 +599,7 @@ object WordDocxExporter {
         fillHex: String,
         bold: Boolean
     ): String = """<w:tc><w:tcPr><w:tcW w:w="$widthDxa" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="$fillHex"/><w:vAlign w:val="center"/></w:tcPr>""" +
-        buildTextParagraph(text, bold = bold, fontSizeHalfPts = 17, align = "center", spacingAfter = 0) +
+        buildTextParagraph(text, bold = bold, fontSizeHalfPts = 16, align = "center", spacingAfter = 0) +
         "</w:tc>"
 
     private fun buildDrawingRun(media: EmbeddedMedia): String =

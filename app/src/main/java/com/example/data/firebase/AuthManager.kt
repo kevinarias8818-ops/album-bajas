@@ -38,7 +38,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
-private const val EXPECTED_DEBUG_SHA1 = "37:7F:EB:3E:D7:27:08:7E:FC:29:19:57:B9:07:16:35:85:3E:36:0E"
+private val REGISTERED_SHA1_SET = setOf(
+    "37:7F:EB:3E:D7:27:08:7E:FC:29:19:57:B9:07:16:35:85:3E:36:0E",
+    "6D:D0:3B:EB:33:1B:D3:FA:F2:BE:93:87:60:EA:76:9C:7E:2E:2B:D9"
+)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -190,9 +193,9 @@ private suspend fun signInWithGoogleCredential(cred: Credential): Boolean {
 private fun formatAuthExceptionMessage(context: Context, e: Exception): String {
     val raw = e.localizedMessage ?: e.message.orEmpty()
     val currentSha1 = getAppSigningSha1(context)
-    val shaMismatchNote = if (currentSha1 != null && !currentSha1.equals(EXPECTED_DEBUG_SHA1, ignoreCase = true)) {
-        "\n\nMotivo detectado: este APK está firmado con SHA-1 $currentSha1, pero Firebase espera $EXPECTED_DEBUG_SHA1. " +
-            "Registra el SHA-1 $currentSha1 en Firebase Console o compila el APK usando el archivo debug.keystore.base64 del proyecto."
+    val shaMismatchNote = if (currentSha1 != null && REGISTERED_SHA1_SET.none { it.equals(currentSha1, ignoreCase = true) }) {
+        "\n\nMotivo detectado: este APK está firmado con SHA-1 $currentSha1, que no coincide con las huellas registradas (${REGISTERED_SHA1_SET.joinToString()}). " +
+            "Registra el SHA-1 $currentSha1 en Firebase Console o compila el APK usando tu keystore fijo o debug.keystore.base64."
     } else {
         ""
     }

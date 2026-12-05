@@ -50,16 +50,28 @@ jobs:
             exit 1
           fi
 
-      - name: Validar o restaurar debug.keystore
+      - name: Validar o restaurar debug.keystore fijo
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           RESTORED=false
 
-          if [ -f "debug.keystore.base64" ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/secret.keystore 2>/dev/null || true
+            if keytool -list -keystore /tmp/secret.keystore -storepass android >/dev/null 2>&1; then
+              mv /tmp/secret.keystore debug.keystore
+              echo "debug.keystore fijo restaurado desde GitHub Secret DEBUG_KEYSTORE_BASE64."
+              RESTORED=true
+            else
+              echo "AVISO: El secreto DEBUG_KEYSTORE_BASE64 está vacío o inválido; se usará debug.keystore.base64 del repositorio."
+              rm -f /tmp/secret.keystore
+            fi
+          fi
+
+          if [ "$RESTORED" = false ] && [ -f "debug.keystore.base64" ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
             if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
-              echo "debug.keystore restaurado desde debug.keystore.base64 del repositorio."
+              echo "debug.keystore fijo restaurado desde debug.keystore.base64 del repositorio."
               RESTORED=true
             else
               rm -f debug.keystore
@@ -75,20 +87,9 @@ jobs:
             fi
           fi
 
-          if [ "$RESTORED" = false ] && [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/secret.keystore 2>/dev/null || true
-            if keytool -list -keystore /tmp/secret.keystore -storepass android >/dev/null 2>&1; then
-              mv /tmp/secret.keystore debug.keystore
-              echo "debug.keystore restaurado desde GitHub Secret."
-              RESTORED=true
-            else
-              rm -f /tmp/secret.keystore
-            fi
-          fi
-
           if [ "$RESTORED" = false ]; then
-            echo "AVISO: Generando debug.keystore temporal (Google Sign-In requiere el SHA-1 registrado)."
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "ERROR: No se encontró un debug.keystore fijo válido (ni DEBUG_KEYSTORE_BASE64 ni debug.keystore.base64)."
+            exit 1
           fi
 
           keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA1|SHA256"

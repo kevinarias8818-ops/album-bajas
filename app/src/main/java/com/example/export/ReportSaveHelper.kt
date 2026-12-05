@@ -23,6 +23,7 @@ data class ExportResult(
 object ReportSaveHelper {
     const val MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    const val MIME_PDF = "application/pdf"
 
     suspend fun saveAndPrepareShare(
         context: Context,

@@ -8,6 +8,7 @@ import com.example.data.model.Album
 import com.example.data.model.AlbumStatus
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.SecureWipeMethod
 import com.example.data.model.UiState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -52,6 +53,11 @@ class AlbumsListViewModel(
         documentTitle: String,
         warehouseUnit: String,
         responsibleOfficer: String,
+        resolutionNumber: String = "",
+        guticChief: String = "",
+        warehouseKeeper: String = "",
+        environmentalManager: String = "",
+        sapReportDate: String = "",
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -63,7 +69,12 @@ class AlbumsListViewModel(
                 actaNumber = actaNumber,
                 documentTitle = documentTitle,
                 warehouseUnit = warehouseUnit,
-                responsibleOfficer = responsibleOfficer
+                responsibleOfficer = responsibleOfficer,
+                resolutionNumber = resolutionNumber,
+                guticChief = guticChief,
+                warehouseKeeper = warehouseKeeper,
+                environmentalManager = environmentalManager,
+                sapReportDate = sapReportDate
             )
             _isBusy.value = false
             result.onSuccess { albumId -> onSuccess(albumId) }
@@ -136,6 +147,11 @@ class AlbumDetailViewModel(
         documentTitle: String,
         warehouseUnit: String,
         responsibleOfficer: String,
+        resolutionNumber: String,
+        guticChief: String,
+        warehouseKeeper: String,
+        environmentalManager: String,
+        sapReportDate: String,
         status: AlbumStatus,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
@@ -150,11 +166,31 @@ class AlbumDetailViewModel(
                 documentTitle = documentTitle,
                 warehouseUnit = warehouseUnit,
                 responsibleOfficer = responsibleOfficer,
+                resolutionNumber = resolutionNumber,
+                guticChief = guticChief,
+                warehouseKeeper = warehouseKeeper,
+                environmentalManager = environmentalManager,
+                sapReportDate = sapReportDate,
                 status = status
             )
             _isSaving.value = false
             result.onSuccess { onSuccess() }
                 .onFailure { e -> onError(e.localizedMessage ?: "No se pudo actualizar el acta") }
+        }
+    }
+
+    fun toggleChecklistStep(currentMask: String, stepNumber: Int, onError: (String) -> Unit = {}) {
+        val current = currentMask.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..13 }
+            .toMutableSet()
+        if (!current.add(stepNumber)) {
+            current.remove(stepNumber)
+        }
+        val nextMask = current.sorted().joinToString(",")
+        viewModelScope.launch {
+            val result = repository.updateChecklistMask(albumId, nextMask)
+            result.onFailure { e -> onError(e.localizedMessage ?: "No se pudo actualizar la lista") }
         }
     }
 
@@ -168,11 +204,18 @@ class AlbumDetailViewModel(
         editingItemId: String?,
         currentItemsCount: Long,
         orderIndex: Long,
+        fixedAssetCode: String,
         assetName: String,
+        accessoriesDescription: String,
         serialNumber: String,
         inventoryPlate: String,
         brandModel: String,
+        acquisitionValue: Double,
+        bookValue: Double,
+        costCenter: String,
         conditionState: ConditionState,
+        secureWipeMethod: SecureWipeMethod,
+        storageMediumSerial: String,
         observations: String,
         inventoryPhotoLocalPath: String,
         assetPhotoLocalPath: String,
@@ -188,11 +231,18 @@ class AlbumDetailViewModel(
                     albumId = albumId,
                     currentItemCount = currentItemsCount,
                     orderIndex = orderIndex,
+                    fixedAssetCode = fixedAssetCode,
                     assetName = assetName,
+                    accessoriesDescription = accessoriesDescription,
                     serialNumber = serialNumber,
                     inventoryPlate = inventoryPlate,
                     brandModel = brandModel,
+                    acquisitionValue = acquisitionValue,
+                    bookValue = bookValue,
+                    costCenter = costCenter,
                     conditionState = conditionState,
+                    secureWipeMethod = secureWipeMethod,
+                    storageMediumSerial = storageMediumSerial,
                     observations = observations,
                     inventoryPhotoLocalPath = inventoryPhotoLocalPath,
                     assetPhotoLocalPath = assetPhotoLocalPath,
@@ -204,11 +254,18 @@ class AlbumDetailViewModel(
                     albumId = albumId,
                     itemId = editingItemId,
                     orderIndex = orderIndex,
+                    fixedAssetCode = fixedAssetCode,
                     assetName = assetName,
+                    accessoriesDescription = accessoriesDescription,
                     serialNumber = serialNumber,
                     inventoryPlate = inventoryPlate,
                     brandModel = brandModel,
+                    acquisitionValue = acquisitionValue,
+                    bookValue = bookValue,
+                    costCenter = costCenter,
                     conditionState = conditionState,
+                    secureWipeMethod = secureWipeMethod,
+                    storageMediumSerial = storageMediumSerial,
                     observations = observations,
                     inventoryPhotoLocalPath = inventoryPhotoLocalPath,
                     assetPhotoLocalPath = assetPhotoLocalPath,

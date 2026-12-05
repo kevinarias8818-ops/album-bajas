@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,11 +64,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.SecureWipeMethod
+import com.example.ui.theme.EmeraldSuccessContainer
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.OnEmeraldSuccessContainer
 import com.example.ui.viewmodel.AlbumDetailViewModel
 import com.example.util.PhotoStorageManager
 import com.example.util.SerialOcrScanner
@@ -79,9 +85,26 @@ private val QUICK_ASSET_NAMES = listOf(
     "PORTÁTIL",
     "UPS",
     "SWITCH",
+    "RADIO DE COMUNICACIONES",
     "TECLADO Y MOUSE",
     "ESCÁNER"
 )
+
+private fun formatEditableAmount(value: Double): String {
+    if (value <= 0.0) return ""
+    return if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+}
+
+private fun parseCurrencyInput(raw: String): Double {
+    val cleaned = raw.trim().replace("$", "").replace(" ", "")
+    if (cleaned.isEmpty()) return 0.0
+    val normalized = if (cleaned.contains(",") && !cleaned.contains(".")) {
+        cleaned.replace(",", ".")
+    } else {
+        cleaned.replace(",", "")
+    }
+    return normalized.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,8 +123,14 @@ fun AddEditItemScreen(
     var orderIndex by remember(editingItem, initialOrderIndex) {
         mutableStateOf(editingItem?.orderIndex ?: initialOrderIndex)
     }
+    var fixedAssetCode by remember(editingItem) {
+        mutableStateOf(editingItem?.fixedAssetCode ?: "")
+    }
     var assetName by remember(editingItem) {
         mutableStateOf(editingItem?.assetName ?: "COMPUTADOR")
+    }
+    var accessoriesDescription by remember(editingItem) {
+        mutableStateOf(editingItem?.accessoriesDescription ?: "")
     }
     var serialNumber by remember(editingItem) {
         mutableStateOf(editingItem?.serialNumber ?: "")
@@ -112,8 +141,23 @@ fun AddEditItemScreen(
     var brandModel by remember(editingItem) {
         mutableStateOf(editingItem?.brandModel ?: "")
     }
+    var acquisitionValueText by remember(editingItem) {
+        mutableStateOf(formatEditableAmount(editingItem?.acquisitionValue ?: 0.0))
+    }
+    var bookValueText by remember(editingItem) {
+        mutableStateOf(formatEditableAmount(editingItem?.bookValue ?: 0.0))
+    }
+    var costCenter by remember(editingItem) {
+        mutableStateOf(editingItem?.costCenter ?: "")
+    }
     var conditionState by remember(editingItem) {
         mutableStateOf(editingItem?.conditionEnum ?: ConditionState.INSERVIBLE)
+    }
+    var secureWipeMethod by remember(editingItem) {
+        mutableStateOf(editingItem?.wipeMethodEnum ?: SecureWipeMethod.NO_APLICA)
+    }
+    var storageMediumSerial by remember(editingItem) {
+        mutableStateOf(editingItem?.storageMediumSerial ?: "")
     }
     var observations by remember(editingItem) {
         mutableStateOf(editingItem?.observations ?: "")
@@ -125,12 +169,15 @@ fun AddEditItemScreen(
     var invBase64 by remember(editingItem) {
         mutableStateOf(editingItem?.inventoryPhotoBase64 ?: "")
     }
+    var invPhotoDims by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
     var actLocalPath by remember(editingItem) {
         mutableStateOf(editingItem?.assetPhotoLocalPath ?: "")
     }
     var actBase64 by remember(editingItem) {
         mutableStateOf(editingItem?.assetPhotoBase64 ?: "")
     }
+    var actPhotoDims by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     var isScanningOcr by remember { mutableStateOf(false) }
     var ocrCandidates by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -144,16 +191,18 @@ fun AddEditItemScreen(
                 val processed = PhotoStorageManager.importAndCompressPhoto(context, uri, "inv")
                 invLocalPath = processed.localPath
                 invBase64 = processed.base64Backup
+                invPhotoDims = processed.widthPx to processed.heightPx
 
                 val ocr = SerialOcrScanner.scanLabelPhoto(context, uri)
                 ocrCandidates = ocr.candidateSerials
-                if (ocr.suggestedSerial.isNotBlank() && serialNumber.isBlank()) {
-                    serialNumber = ocr.suggestedSerial
-                } else if (ocr.suggestedSerial.isNotBlank() && editingItem == null) {
+                if (ocr.suggestedSerial.isNotBlank() && (serialNumber.isBlank() || editingItem == null)) {
                     serialNumber = ocr.suggestedSerial
                 }
                 if (ocr.suggestedInventoryPlate.isNotBlank() && inventoryPlate.isBlank()) {
                     inventoryPlate = ocr.suggestedInventoryPlate
+                }
+                if (ocr.suggestedFixedAssetCode.isNotBlank() && (fixedAssetCode.isBlank() || editingItem == null)) {
+                    fixedAssetCode = ocr.suggestedFixedAssetCode
                 }
                 if (ocr.suggestedBrandModel.isNotBlank() && brandModel.isBlank()) {
                     brandModel = ocr.suggestedBrandModel
@@ -178,6 +227,7 @@ fun AddEditItemScreen(
                 val processed = PhotoStorageManager.importAndCompressPhoto(context, uri, "act")
                 actLocalPath = processed.localPath
                 actBase64 = processed.base64Backup
+                actPhotoDims = processed.widthPx to processed.heightPx
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "Error al procesar la foto del activo")
             }
@@ -217,15 +267,25 @@ fun AddEditItemScreen(
             }
             return
         }
+        val parsedAcquisition = parseCurrencyInput(acquisitionValueText)
+        val parsedBook = parseCurrencyInput(bookValueText)
+
         viewModel.saveItem(
             editingItemId = editingItem?.id,
             currentItemsCount = currentItemsCount,
             orderIndex = orderIndex,
+            fixedAssetCode = fixedAssetCode,
             assetName = assetName,
+            accessoriesDescription = accessoriesDescription,
             serialNumber = serialNumber,
             inventoryPlate = inventoryPlate,
             brandModel = brandModel,
+            acquisitionValue = parsedAcquisition,
+            bookValue = parsedBook,
+            costCenter = costCenter,
             conditionState = conditionState,
+            secureWipeMethod = secureWipeMethod,
+            storageMediumSerial = if (secureWipeMethod == SecureWipeMethod.NO_APLICA) "" else storageMediumSerial,
             observations = observations,
             inventoryPhotoLocalPath = invLocalPath,
             assetPhotoLocalPath = actLocalPath,
@@ -234,13 +294,20 @@ fun AddEditItemScreen(
             onSuccess = {
                 if (saveAndAddAnother && editingItem == null) {
                     orderIndex += 1L
+                    fixedAssetCode = ""
+                    accessoriesDescription = ""
                     serialNumber = ""
                     inventoryPlate = ""
+                    acquisitionValueText = ""
+                    bookValueText = ""
+                    storageMediumSerial = ""
                     observations = ""
                     invLocalPath = ""
                     invBase64 = ""
+                    invPhotoDims = null
                     actLocalPath = ""
                     actBase64 = ""
+                    actPhotoDims = null
                     ocrCandidates = emptyList()
                     scope.launch {
                         snackbarHostState.showSnackbar("Elemento guardado. Listo para el #${orderIndex}")
@@ -298,9 +365,10 @@ fun AddEditItemScreen(
                 // 1. Foto Número de Inventario + OCR
                 PhotoCaptureCard(
                     title = "1. Foto Número de Inventario / Etiqueta",
-                    subtitle = "El escáner OCR leerá automáticamente el número de serie y código.",
+                    subtitle = "El escáner OCR leerá automáticamente el número de serie y Activo Fijo.",
                     localPath = invLocalPath,
                     base64Backup = invBase64,
+                    photoDims = invPhotoDims,
                     isProcessing = isScanningOcr,
                     onCameraClick = {
                         val (uri, _) = PhotoStorageManager.createCameraTempUri(context)
@@ -360,9 +428,10 @@ fun AddEditItemScreen(
                 // 2. Foto Activo Fijo
                 PhotoCaptureCard(
                     title = "2. Foto Activo Fijo (Equipo completo)",
-                    subtitle = "Toma una fotografía general del elemento de baja.",
+                    subtitle = "Formato HD 1280×720 a color requerido por Anexo 1 Instructivo 006.",
                     localPath = actLocalPath,
                     base64Backup = actBase64,
+                    photoDims = actPhotoDims,
                     isProcessing = false,
                     onCameraClick = {
                         val (uri, _) = PhotoStorageManager.createCameraTempUri(context)
@@ -389,7 +458,7 @@ fun AddEditItemScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "3. Datos del Activo Fijo",
+                            text = "3. Datos del Activo Fijo (Instructivo 006)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -441,18 +510,76 @@ fun AddEditItemScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedTextField(
+                                value = fixedAssetCode,
+                                onValueChange = { fixedAssetCode = it.uppercase() },
+                                label = { Text("Activo Fijo SAP") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("fixed_asset_code_input")
+                            )
+                            OutlinedTextField(
                                 value = inventoryPlate,
                                 onValueChange = { inventoryPlate = it.uppercase() },
-                                label = { Text("Placa Inv. (Opc.)") },
+                                label = { Text("No. Inventario") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = brandModel,
+                                onValueChange = { brandModel = it },
+                                label = { Text("Marca / Modelo") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
-                                value = brandModel,
-                                onValueChange = { brandModel = it },
-                                label = { Text("Marca / Mod. (Opc.)") },
+                                value = costCenter,
+                                onValueChange = { costCenter = it.uppercase() },
+                                label = { Text("Centro de Costo") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = accessoriesDescription,
+                            onValueChange = { accessoriesDescription = it },
+                            label = { Text("Descripción Adicional / Accesorios (Num. 4)") },
+                            placeholder = { Text("Ej. Incluye teclado, mouse y cable de poder") },
+                            minLines = 2,
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = acquisitionValueText,
+                                onValueChange = { acquisitionValueText = it },
+                                label = { Text("Valor Adquisición $") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("acquisition_value_input")
+                            )
+                            OutlinedTextField(
+                                value = bookValueText,
+                                onValueChange = { bookValueText = it },
+                                label = { Text("Valor Contable $") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("book_value_input")
                             )
                         }
 
@@ -473,10 +600,40 @@ fun AddEditItemScreen(
                             }
                         }
 
+                        HorizontalDivider()
+
+                        Text(
+                            text = "Borrado Seguro de Información (1DT-FR-0008 / 0009)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SecureWipeMethod.entries.forEach { method ->
+                                FilterChip(
+                                    selected = secureWipeMethod == method,
+                                    onClick = { secureWipeMethod = method },
+                                    label = { Text(method.label) }
+                                )
+                            }
+                        }
+
+                        if (secureWipeMethod != SecureWipeMethod.NO_APLICA) {
+                            OutlinedTextField(
+                                value = storageMediumSerial,
+                                onValueChange = { storageMediumSerial = it.uppercase() },
+                                label = { Text("Serial Disco Duro / SSD (1DT-FR-0009)") },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         OutlinedTextField(
                             value = observations,
                             onValueChange = { observations = it },
-                            label = { Text("Observaciones técnicas (para reporte detallado)") },
+                            label = { Text("Observaciones técnicas / Concepto 1LF-FR-0090") },
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth()
@@ -533,6 +690,7 @@ private fun PhotoCaptureCard(
     subtitle: String,
     localPath: String,
     base64Backup: String,
+    photoDims: Pair<Int, Int>?,
     isProcessing: Boolean,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
@@ -545,16 +703,39 @@ private fun PhotoCaptureCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (photoDims != null) {
+                    val (w, h) = photoDims
+                    val isHd = maxOf(w, h) >= 1280 && minOf(w, h) >= 720
+                    Surface(
+                        color = if (isHd) EmeraldSuccessContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (isHd) "HD ${w}×${h} ✓" else "${w}×${h} px",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isHd) OnEmeraldSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             if (localPath.isNotBlank() || base64Backup.isNotBlank()) {

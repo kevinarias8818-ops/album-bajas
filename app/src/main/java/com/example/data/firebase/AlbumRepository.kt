@@ -6,6 +6,7 @@ import com.example.data.model.Album
 import com.example.data.model.AlbumStatus
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
+import com.example.data.model.SecureWipeMethod
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -135,7 +136,12 @@ class AlbumRepository(
         actaNumber: String,
         documentTitle: String,
         warehouseUnit: String,
-        responsibleOfficer: String
+        responsibleOfficer: String,
+        resolutionNumber: String = "",
+        guticChief: String = "",
+        warehouseKeeper: String = "",
+        environmentalManager: String = "",
+        sapReportDate: String = ""
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/albums"
         return try {
@@ -155,6 +161,12 @@ class AlbumRepository(
                 "documentTitle" to cleanTitle,
                 "warehouseUnit" to warehouseUnit.trim().take(200),
                 "responsibleOfficer" to responsibleOfficer.trim().take(150),
+                "resolutionNumber" to resolutionNumber.trim().take(150),
+                "guticChief" to guticChief.trim().take(150),
+                "warehouseKeeper" to warehouseKeeper.trim().take(150),
+                "environmentalManager" to environmentalManager.trim().take(200),
+                "sapReportDate" to sapReportDate.trim().take(60),
+                "checklistMask" to "",
                 "itemCount" to 0L,
                 "status" to AlbumStatus.BORRADOR.name,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -178,6 +190,11 @@ class AlbumRepository(
         documentTitle: String,
         warehouseUnit: String,
         responsibleOfficer: String,
+        resolutionNumber: String,
+        guticChief: String,
+        warehouseKeeper: String,
+        environmentalManager: String,
+        sapReportDate: String,
         status: AlbumStatus
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/albums/$albumId"
@@ -199,7 +216,33 @@ class AlbumRepository(
                     "documentTitle" to cleanTitle,
                     "warehouseUnit" to warehouseUnit.trim().take(200),
                     "responsibleOfficer" to responsibleOfficer.trim().take(150),
+                    "resolutionNumber" to resolutionNumber.trim().take(150),
+                    "guticChief" to guticChief.trim().take(150),
+                    "warehouseKeeper" to warehouseKeeper.trim().take(150),
+                    "environmentalManager" to environmentalManager.trim().take(200),
+                    "sapReportDate" to sapReportDate.trim().take(60),
                     "status" to status.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateChecklistMask(albumId: String, checklistMask: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/albums/$albumId"
+        return try {
+            val uid = requireUserId()
+            val docRef = albumsCollection(uid).document(albumId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "checklistMask" to checklistMask.trim().take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -258,11 +301,18 @@ class AlbumRepository(
         albumId: String,
         currentItemCount: Long,
         orderIndex: Long,
+        fixedAssetCode: String,
         assetName: String,
+        accessoriesDescription: String,
         serialNumber: String,
         inventoryPlate: String,
         brandModel: String,
+        acquisitionValue: Double,
+        bookValue: Double,
+        costCenter: String,
         conditionState: ConditionState,
+        secureWipeMethod: SecureWipeMethod,
+        storageMediumSerial: String,
         observations: String,
         inventoryPhotoLocalPath: String,
         assetPhotoLocalPath: String,
@@ -286,11 +336,18 @@ class AlbumRepository(
                 "userId" to uid,
                 "albumId" to albumId,
                 "orderIndex" to orderIndex.coerceIn(1L, 10000L),
+                "fixedAssetCode" to fixedAssetCode.trim().uppercase().take(60),
                 "assetName" to cleanName,
+                "accessoriesDescription" to accessoriesDescription.trim().take(300),
                 "serialNumber" to cleanSerial,
-                "inventoryPlate" to inventoryPlate.trim().take(100),
+                "inventoryPlate" to inventoryPlate.trim().uppercase().take(100),
                 "brandModel" to brandModel.trim().take(150),
+                "acquisitionValue" to acquisitionValue.coerceIn(0.0, 10_000_000_000.0),
+                "bookValue" to bookValue.coerceIn(0.0, 10_000_000_000.0),
+                "costCenter" to costCenter.trim().uppercase().take(100),
                 "conditionState" to conditionState.name,
+                "secureWipeMethod" to secureWipeMethod.name,
+                "storageMediumSerial" to storageMediumSerial.trim().uppercase().take(120),
                 "observations" to observations.trim().take(600),
                 "inventoryPhotoLocalPath" to inventoryPhotoLocalPath.take(500),
                 "assetPhotoLocalPath" to assetPhotoLocalPath.take(500),
@@ -323,11 +380,18 @@ class AlbumRepository(
         albumId: String,
         itemId: String,
         orderIndex: Long,
+        fixedAssetCode: String,
         assetName: String,
+        accessoriesDescription: String,
         serialNumber: String,
         inventoryPlate: String,
         brandModel: String,
+        acquisitionValue: Double,
+        bookValue: Double,
+        costCenter: String,
         conditionState: ConditionState,
+        secureWipeMethod: SecureWipeMethod,
+        storageMediumSerial: String,
         observations: String,
         inventoryPhotoLocalPath: String,
         assetPhotoLocalPath: String,
@@ -348,11 +412,18 @@ class AlbumRepository(
             itemRef.update(
                 mapOf(
                     "orderIndex" to orderIndex.coerceIn(1L, 10000L),
+                    "fixedAssetCode" to fixedAssetCode.trim().uppercase().take(60),
                     "assetName" to cleanName,
+                    "accessoriesDescription" to accessoriesDescription.trim().take(300),
                     "serialNumber" to cleanSerial,
-                    "inventoryPlate" to inventoryPlate.trim().take(100),
+                    "inventoryPlate" to inventoryPlate.trim().uppercase().take(100),
                     "brandModel" to brandModel.trim().take(150),
+                    "acquisitionValue" to acquisitionValue.coerceIn(0.0, 10_000_000_000.0),
+                    "bookValue" to bookValue.coerceIn(0.0, 10_000_000_000.0),
+                    "costCenter" to costCenter.trim().uppercase().take(100),
                     "conditionState" to conditionState.name,
+                    "secureWipeMethod" to secureWipeMethod.name,
+                    "storageMediumSerial" to storageMediumSerial.trim().uppercase().take(120),
                     "observations" to observations.trim().take(600),
                     "inventoryPhotoLocalPath" to inventoryPhotoLocalPath.take(500),
                     "assetPhotoLocalPath" to assetPhotoLocalPath.take(500),

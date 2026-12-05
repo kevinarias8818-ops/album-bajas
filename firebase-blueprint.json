@@ -2,7 +2,7 @@
   "entities": {
     "Album": {
       "title": "Album",
-      "description": "An official photographic asset decommission album (Acta de Baja) containing institutional header metadata and a list of items.",
+      "description": "An official photographic asset decommission album and RAEE dossier (Instructivo 006 OFTIC - GUSAP - 14.7).",
       "type": "object",
       "properties": {
         "userId": {
@@ -11,7 +11,7 @@
         },
         "entityHeader": {
           "type": "string",
-          "description": "Multi-line institutional header shown at the top of the Word and Excel reports."
+          "description": "Multi-line institutional header shown at the top of the Word, PDF, and Excel reports."
         },
         "locationDate": {
           "type": "string",
@@ -31,7 +31,31 @@
         },
         "responsibleOfficer": {
           "type": "string",
-          "description": "Name or rank of the officer or technician responsible for the record."
+          "description": "Name or rank of the ICT technician or officer responsible for the record."
+        },
+        "resolutionNumber": {
+          "type": "string",
+          "description": "Resolution number and date authorizing the RAEE decommission (1DS-RS-0001)."
+        },
+        "guticChief": {
+          "type": "string",
+          "description": "Name/rank of the GUTIC Chief signatory."
+        },
+        "warehouseKeeper": {
+          "type": "string",
+          "description": "Name/rank of the GUTIC or Intendencia warehouse keeper signatory."
+        },
+        "environmentalManager": {
+          "type": "string",
+          "description": "Authorized RAEE environmental manager company or officer."
+        },
+        "sapReportDate": {
+          "type": "string",
+          "description": "Date of the SAP - SILOG inventory report."
+        },
+        "checklistMask": {
+          "type": "string",
+          "description": "Comma-separated completed step numbers (1..13) from Annex 2 of Instructivo 006."
         },
         "itemCount": {
           "type": "integer",
@@ -69,7 +93,7 @@
     },
     "AssetItem": {
       "title": "AssetItem",
-      "description": "A single decommissioned asset entry with serial number, inventory label photo, physical asset photo, and technical condition notes.",
+      "description": "A single RAEE decommissioned asset entry with SAP-SILOG fields, serial number, secure wipe info, HD inventory photo, and physical asset photo.",
       "type": "object",
       "properties": {
         "userId": {
@@ -84,9 +108,17 @@
           "type": "integer",
           "description": "Sequential row number (No.) in the album table."
         },
+        "fixedAssetCode": {
+          "type": "string",
+          "description": "SAP-SILOG Fixed Asset Code (ACTIVO FIJO)."
+        },
         "assetName": {
           "type": "string",
           "description": "Asset denomination (DENOMINACIÓN DEL ACTIVO FIJO), e.g., COMPUTADOR."
+        },
+        "accessoriesDescription": {
+          "type": "string",
+          "description": "Additional description and accessories (DESCRIPCIÓN ADICIONAL - ACCESORIOS)."
         },
         "serialNumber": {
           "type": "string",
@@ -94,16 +126,37 @@
         },
         "inventoryPlate": {
           "type": "string",
-          "description": "Optional institutional inventory plate or barcode number."
+          "description": "Institutional inventory number (No. INVENTARIO)."
         },
         "brandModel": {
           "type": "string",
           "description": "Optional brand and model of the asset."
         },
+        "acquisitionValue": {
+          "type": "number",
+          "description": "SAP-SILOG acquisition value (VALOR ADQUISICIÓN)."
+        },
+        "bookValue": {
+          "type": "number",
+          "description": "SAP-SILOG accounting/book value (VALOR CONTABLE)."
+        },
+        "costCenter": {
+          "type": "string",
+          "description": "SAP-SILOG cost center (CENTRO DE COSTO)."
+        },
         "conditionState": {
           "type": "string",
           "enum": ["INSERVIBLE", "OBSOLETO", "AVERIADO", "DESUSO"],
           "description": "Technical evaluation status of the asset."
+        },
+        "secureWipeMethod": {
+          "type": "string",
+          "enum": ["NO_APLICA", "DESMAGNETIZACION", "DESTRUCCION_FISICA", "BORRADO_LOGICO"],
+          "description": "Secure data erasure method for storage media (1DT-FR-0008 / 1DT-FR-0009)."
+        },
+        "storageMediumSerial": {
+          "type": "string",
+          "description": "Hard drive / SSD serial subjected to secure wipe or physical destruction."
         },
         "observations": {
           "type": "string",
@@ -111,11 +164,11 @@
         },
         "inventoryPhotoLocalPath": {
           "type": "string",
-          "description": "Device-local file path for high-resolution inventory label photo."
+          "description": "Device-local file path for HD inventory label photo."
         },
         "assetPhotoLocalPath": {
           "type": "string",
-          "description": "Device-local file path for high-resolution physical asset photo."
+          "description": "Device-local file path for HD physical asset photo."
         },
         "inventoryPhotoBase64": {
           "type": "string",
@@ -158,7 +211,7 @@
   "firestore": {
     "/users/{userId}/albums/{albumId}": {
       "schema": { "$ref": "#/entities/Album" },
-      "description": "User-owned decommission photographic albums (Actas de Baja)."
+      "description": "User-owned decommission photographic albums (Actas de Baja RAEE)."
     },
     "/users/{userId}/albums/{albumId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/AssetItem" },
