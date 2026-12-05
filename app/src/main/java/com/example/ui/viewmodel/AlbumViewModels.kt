@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +12,8 @@ import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
 import com.example.data.model.SecureWipeMethod
 import com.example.data.model.UiState
+import com.example.export.ExistingAlbumImporter
+import com.example.export.ImportedAlbumInspection
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +24,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class ImportProgressState(
+    val stage: String,
+    val current: Int,
+    val total: Int
+)
 
 class AlbumsListViewModel(
     private val repository: AlbumRepository,
@@ -45,6 +55,9 @@ class AlbumsListViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<ImportProgressState?>(null)
+    val importProgress: StateFlow<ImportProgressState?> = _importProgress.asStateFlow()
 
     fun createAlbum(
         entityHeader: String,
@@ -79,6 +92,97 @@ class AlbumsListViewModel(
             _isBusy.value = false
             result.onSuccess { albumId -> onSuccess(albumId) }
                 .onFailure { e -> onError(e.localizedMessage ?: "Error al crear el álbum") }
+        }
+    }
+
+    fun importNewAlbum(
+        context: Context,
+        uri: Uri,
+        inspection: ImportedAlbumInspection,
+        entityHeader: String,
+        locationDate: String,
+        actaNumber: String,
+        documentTitle: String,
+        warehouseUnit: String,
+        responsibleOfficer: String,
+        normalizeForInstructivo: Boolean,
+        onSuccess: (albumId: String, importedCount: Int) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _isBusy.value = true
+            val totalRows = inspection.rows.size
+            _importProgress.value = ImportProgressState(
+                stage = "Extrayendo y optimizando fotografías...",
+                current = 0,
+                total = totalRows
+            )
+            try {
+                val drafts = ExistingAlbumImporter.prepareDraftsFromUri(
+                    context = appContext,
+                    uri = uri,
+                    inspection = inspection,
+                    normalizeForInstructivo = normalizeForInstructivo,
+                    startingOrderIndex = 1L
+                ) { processed, total ->
+                    _importProgress.value = ImportProgressState(
+                        stage = "Procesando fotografías ($processed/$total)...",
+                        current = processed,
+                        total = total
+                    )
+                }
+
+                _importProgress.value = ImportProgressState(
+                    stage = "Creando acta en la nube...",
+                    current = 0,
+                    total = drafts.size
+                )
+
+                val createRes = repository.createAlbum(
+                    entityHeader = entityHeader,
+                    locationDate = locationDate,
+                    actaNumber = actaNumber,
+                    documentTitle = documentTitle,
+                    warehouseUnit = warehouseUnit,
+                    responsibleOfficer = responsibleOfficer
+                )
+
+                val newAlbumId = createRes.getOrElse { e ->
+                    onError(e.localizedMessage ?: "No se pudo crear el acta para importar.")
+                    return@launch
+                }
+
+                val uploadRes = repository.importItemsBatch(
+                    albumId = newAlbumId,
+                    startingOrderIndex = 1L,
+                    currentTotalCount = 0L,
+                    drafts = drafts
+                ) { uploaded, total ->
+                    _importProgress.value = ImportProgressState(
+                        stage = "Guardando elementos en Firestore ($uploaded/$total)...",
+                        current = uploaded,
+                        total = total
+                    )
+                }
+
+                uploadRes.onSuccess { importedCount ->
+                    if (normalizeForInstructivo && importedCount > 0) {
+                        repository.updateChecklistMask(newAlbumId, "4")
+                    }
+                    onSuccess(newAlbumId, importedCount)
+                }.onFailure { e ->
+                    onError(e.localizedMessage ?: "Error al guardar los elementos importados.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Error importing album", e)
+                onError(e.localizedMessage ?: "No se pudo importar el archivo.")
+            } finally {
+                _importProgress.value = null
+                _isBusy.value = false
+            }
         }
     }
 
@@ -139,6 +243,73 @@ class AlbumDetailViewModel(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<ImportProgressState?>(null)
+    val importProgress: StateFlow<ImportProgressState?> = _importProgress.asStateFlow()
+
+    fun importIntoExistingAlbum(
+        context: Context,
+        uri: Uri,
+        inspection: ImportedAlbumInspection,
+        startingOrderIndex: Long,
+        currentTotalCount: Long,
+        normalizeForInstructivo: Boolean,
+        onSuccess: (importedCount: Int) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _isSaving.value = true
+            val totalRows = inspection.rows.size
+            _importProgress.value = ImportProgressState(
+                stage = "Extrayendo y optimizando fotografías...",
+                current = 0,
+                total = totalRows
+            )
+            try {
+                val drafts = ExistingAlbumImporter.prepareDraftsFromUri(
+                    context = appContext,
+                    uri = uri,
+                    inspection = inspection,
+                    normalizeForInstructivo = normalizeForInstructivo,
+                    startingOrderIndex = startingOrderIndex
+                ) { processed, total ->
+                    _importProgress.value = ImportProgressState(
+                        stage = "Procesando fotografías ($processed/$total)...",
+                        current = processed,
+                        total = total
+                    )
+                }
+
+                val uploadRes = repository.importItemsBatch(
+                    albumId = albumId,
+                    startingOrderIndex = startingOrderIndex,
+                    currentTotalCount = currentTotalCount,
+                    drafts = drafts
+                ) { uploaded, total ->
+                    _importProgress.value = ImportProgressState(
+                        stage = "Guardando elementos en Firestore ($uploaded/$total)...",
+                        current = uploaded,
+                        total = total
+                    )
+                }
+
+                uploadRes.onSuccess { importedCount ->
+                    onSuccess(importedCount)
+                }.onFailure { e ->
+                    onError(e.localizedMessage ?: "Error al agregar los elementos importados.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Error importing into album $albumId", e)
+                onError(e.localizedMessage ?: "No se pudo importar el archivo.")
+            } finally {
+                _importProgress.value = null
+                _isSaving.value = false
+            }
+        }
+    }
 
     fun updateAlbumMetadata(
         entityHeader: String,

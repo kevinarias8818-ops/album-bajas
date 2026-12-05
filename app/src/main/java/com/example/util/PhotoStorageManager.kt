@@ -56,7 +56,26 @@ object PhotoStorageManager {
     ): ProcessedPhoto = withContext(Dispatchers.IO) {
         val rawBitmap = decodeOrientedBitmap(context, sourceUri, maxDimension = 1280)
             ?: throw IllegalArgumentException("No se pudo decodificar la imagen seleccionada.")
+        persistProcessedBitmap(context, rawBitmap, prefix, maxThumbDim = 420, maxBase64Bytes = 130_000)
+    }
 
+    suspend fun importAndCompressFromFile(
+        context: Context,
+        sourceFile: File,
+        prefix: String
+    ): ProcessedPhoto? = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists() || sourceFile.length() == 0L) return@withContext null
+        val rawBitmap = decodeBitmapFromFile(sourceFile, maxDimension = 1280) ?: return@withContext null
+        persistProcessedBitmap(context, rawBitmap, prefix, maxThumbDim = 360, maxBase64Bytes = 90_000)
+    }
+
+    private fun persistProcessedBitmap(
+        context: Context,
+        rawBitmap: Bitmap,
+        prefix: String,
+        maxThumbDim: Int,
+        maxBase64Bytes: Int
+    ): ProcessedPhoto {
         val widthPx = rawBitmap.width
         val heightPx = rawBitmap.height
 
@@ -69,11 +88,11 @@ object PhotoStorageManager {
         }
 
         // Create compressed backup for Firestore durability across devices
-        val thumbBitmap = scaleBitmap(rawBitmap, maxDimension = 420)
+        val thumbBitmap = scaleBitmap(rawBitmap, maxDimension = maxThumbDim)
         val baos = ByteArrayOutputStream()
         var quality = 65
         thumbBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        while (baos.size() > 130_000 && quality > 30) {
+        while (baos.size() > maxBase64Bytes && quality > 30) {
             baos.reset()
             quality -= 10
             thumbBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
@@ -82,12 +101,55 @@ object PhotoStorageManager {
         if (thumbBitmap !== rawBitmap) thumbBitmap.recycle()
         rawBitmap.recycle()
 
-        ProcessedPhoto(
+        return ProcessedPhoto(
             localPath = destFile.absolutePath,
             base64Backup = base64,
             widthPx = widthPx,
             heightPx = heightPx
         )
+    }
+
+    private fun decodeBitmapFromFile(file: File, maxDimension: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+        val srcW = boundsOpts.outWidth
+        val srcH = boundsOpts.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+
+        var sampleSize = 1
+        while (srcW / sampleSize > maxDimension * 2 || srcH / sampleSize > maxDimension * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+
+        val rotationDegrees = try {
+            val exif = ExifInterface(file.absolutePath)
+            when (exif.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (_: Exception) {
+            0f
+        }
+
+        val rotated = if (rotationDegrees != 0f) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            val result = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (result !== decoded) decoded.recycle()
+            result
+        } else {
+            decoded
+        }
+
+        val scaled = scaleBitmap(rotated, maxDimension)
+        if (scaled !== rotated) rotated.recycle()
+        return scaled
     }
 
     suspend fun saveInstitutionLogo(context: Context, sourceUri: Uri): String = withContext(Dispatchers.IO) {

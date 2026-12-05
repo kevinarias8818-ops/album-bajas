@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TableRows
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -99,7 +103,9 @@ import com.example.data.model.INSTRUCTIVO_006_STEPS
 import com.example.data.model.SecureWipeMethod
 import com.example.data.model.UiState
 import com.example.export.ExcelXlsxExporter
+import com.example.export.ExistingAlbumImporter
 import com.example.export.ExportResult
+import com.example.export.ImportedAlbumInspection
 import com.example.export.PdfAlbumExporter
 import com.example.export.ReportSaveHelper
 import com.example.export.WordDocxExporter
@@ -126,6 +132,7 @@ fun AlbumDetailScreen(
     val albumState by viewModel.albumState.collectAsStateWithLifecycle()
     val itemsState by viewModel.itemsState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
 
     var showEditHeaderDialog by remember { mutableStateOf(false) }
     var showSummaryCard by remember { mutableStateOf(false) }
@@ -134,6 +141,38 @@ fun AlbumDetailScreen(
     var isExporting by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
     var itemToDelete by remember { mutableStateOf<AssetItem?>(null) }
+    var isInspectingImport by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Pair<Uri, ImportedAlbumInspection>?>(null) }
+
+    val importPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isInspectingImport = true
+                try {
+                    val inspection = ExistingAlbumImporter.inspectAlbumUri(context, uri)
+                    pendingImport = uri to inspection
+                } catch (e: Exception) {
+                    snackbarHostState.showSnackbar(
+                        e.localizedMessage ?: "No se pudo leer el archivo Word o Excel."
+                    )
+                } finally {
+                    isInspectingImport = false
+                }
+            }
+        }
+    }
+
+    val launchImportPicker = {
+        importPicker.launch(
+            arrayOf(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/octet-stream"
+            )
+        )
+    }
 
     val currentAlbum = (albumState as? UiState.Success)?.data
     val currentItems = (itemsState as? UiState.Success)?.data.orEmpty()
@@ -175,6 +214,18 @@ fun AlbumDetailScreen(
                 },
                 actions = {
                     if (currentAlbum != null) {
+                        IconButton(
+                            onClick = launchImportPicker,
+                            enabled = !isInspectingImport && !isSaving,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("import_into_album_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.UploadFile,
+                                contentDescription = "Importar elementos desde Word o Excel"
+                            )
+                        }
                         IconButton(
                             onClick = { isTablePreviewMode = !isTablePreviewMode },
                             modifier = Modifier
@@ -362,7 +413,8 @@ fun AlbumDetailScreen(
                         if (currentItems.isEmpty()) {
                             item {
                                 EmptyItemsCard(
-                                    onAddClick = { onAddItem(1L, 0L) }
+                                    onAddClick = { onAddItem(1L, 0L) },
+                                    onImportClick = launchImportPicker
                                 )
                             }
                         } else if (isTablePreviewMode) {
@@ -494,6 +546,59 @@ fun AlbumDetailScreen(
                 TextButton(onClick = { itemToDelete = null }) {
                     Text("Cancelar")
                 }
+            }
+        )
+    }
+
+    if (isInspectingImport) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Analizando documento") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Text(
+                        text = "Leyendo tabla de activos y fotografías del archivo...",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    pendingImport?.let { (uri, inspection) ->
+        val nextOrder = (currentItems.maxOfOrNull { it.orderIndex } ?: 0L) + 1L
+        ImportAlbumDialog(
+            inspection = inspection,
+            isNewAlbum = false,
+            startingOrderIndex = nextOrder,
+            importProgress = importProgress,
+            onDismiss = { pendingImport = null },
+            onConfirm = { _, _, _, _, _, _, normalize ->
+                viewModel.importIntoExistingAlbum(
+                    context = context,
+                    uri = uri,
+                    inspection = inspection,
+                    startingOrderIndex = nextOrder,
+                    currentTotalCount = currentItems.size.toLong(),
+                    normalizeForInstructivo = normalize,
+                    onSuccess = { importedCount ->
+                        pendingImport = null
+                        val nextAfterImport = nextOrder + importedCount.toLong()
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Se agregaron $importedCount elementos. Siguiente disponible: #$nextAfterImport."
+                            )
+                        }
+                    },
+                    onError = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
             }
         )
     }
@@ -1368,7 +1473,10 @@ private fun TableBodyCell(
 }
 
 @Composable
-private fun EmptyItemsCard(onAddClick: () -> Unit) {
+private fun EmptyItemsCard(
+    onAddClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1394,16 +1502,31 @@ private fun EmptyItemsCard(onAddClick: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Toma la foto de la etiqueta de inventario para leer la serie automáticamente con OCR, agrega la foto del activo fijo y genera tus reportes.",
+                text = "Toma la foto de la etiqueta de inventario para leer la serie automáticamente con OCR, o importa tu álbum en proceso en Word/Excel.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(16.dp))
-            FilledTonalButton(onClick = onAddClick) {
+            FilledTonalButton(
+                onClick = onAddClick,
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Registrar Primer Elemento")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onImportClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("empty_detail_import_button")
+            ) {
+                Icon(Icons.Filled.UploadFile, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Importar en proceso (.docx / .xlsx)")
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +85,8 @@ import com.example.data.firebase.signOut
 import com.example.data.model.Album
 import com.example.data.model.AlbumStatus
 import com.example.data.model.UiState
+import com.example.export.ExistingAlbumImporter
+import com.example.export.ImportedAlbumInspection
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.AmberTertiaryContainer
 import com.example.ui.theme.EmeraldSuccess
@@ -110,12 +115,45 @@ fun AlbumsListScreen(
 
     val albumsState by viewModel.albumsState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showLogoDialog by remember { mutableStateOf(false) }
     var albumToDelete by remember { mutableStateOf<Album?>(null) }
     var logoVersion by remember { mutableStateOf(0) }
+    var isInspectingImport by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Pair<Uri, ImportedAlbumInspection>?>(null) }
+
+    val importPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isInspectingImport = true
+                try {
+                    val inspection = ExistingAlbumImporter.inspectAlbumUri(context, uri)
+                    pendingImport = uri to inspection
+                } catch (e: Exception) {
+                    snackbarHostState.showSnackbar(
+                        e.localizedMessage ?: "No se pudo leer el archivo Word o Excel."
+                    )
+                } finally {
+                    isInspectingImport = false
+                }
+            }
+        }
+    }
+
+    val launchImportPicker = {
+        importPicker.launch(
+            arrayOf(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/octet-stream"
+            )
+        )
+    }
 
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -156,6 +194,18 @@ fun AlbumsListScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = launchImportPicker,
+                        enabled = !isInspectingImport && !isBusy,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("import_album_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.UploadFile,
+                            contentDescription = "Importar álbum en proceso (.docx o .xlsx)"
+                        )
+                    }
                     IconButton(
                         onClick = { showLogoDialog = true },
                         modifier = Modifier
@@ -256,7 +306,10 @@ fun AlbumsListScreen(
                         }
 
                         if (allAlbums.isEmpty()) {
-                            EmptyAlbumsView(onCreateClick = { showCreateDialog = true })
+                            EmptyAlbumsView(
+                                onCreateClick = { showCreateDialog = true },
+                                onImportClick = launchImportPicker
+                            )
                         } else {
                             val totalItems = allAlbums.sumOf { it.itemCount }
                             val exportedCount = allAlbums.count { it.statusEnum == AlbumStatus.EXPORTADO }
@@ -291,6 +344,26 @@ fun AlbumsListScreen(
                                             value = exportedCount.toString(),
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                }
+
+                                item {
+                                    FilledTonalButton(
+                                        onClick = launchImportPicker,
+                                        enabled = !isInspectingImport && !isBusy,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("import_album_banner_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.UploadFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Importar álbum en proceso (.docx / .xlsx)")
                                     }
                                 }
 
@@ -453,6 +526,62 @@ fun AlbumsListScreen(
                 TextButton(onClick = { albumToDelete = null }) {
                     Text("Cancelar")
                 }
+            }
+        )
+    }
+
+    if (isInspectingImport) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Analizando documento") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Text(
+                        text = "Leyendo tabla de activos y fotografías del archivo...",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    pendingImport?.let { (uri, inspection) ->
+        ImportAlbumDialog(
+            inspection = inspection,
+            isNewAlbum = true,
+            startingOrderIndex = 1L,
+            importProgress = importProgress,
+            onDismiss = { pendingImport = null },
+            onConfirm = { header, locDate, actaNo, title, unit, officer, normalize ->
+                viewModel.importNewAlbum(
+                    context = context,
+                    uri = uri,
+                    inspection = inspection,
+                    entityHeader = header,
+                    locationDate = locDate,
+                    actaNumber = actaNo,
+                    documentTitle = title,
+                    warehouseUnit = unit,
+                    responsibleOfficer = officer,
+                    normalizeForInstructivo = normalize,
+                    onSuccess = { newId, count ->
+                        pendingImport = null
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Se importaron $count elementos. Ya puedes continuar con el #${count + 1}."
+                            )
+                        }
+                        onOpenAlbum(newId)
+                    },
+                    onError = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
             }
         )
     }
@@ -640,7 +769,10 @@ private fun AlbumSummaryCard(
 }
 
 @Composable
-private fun EmptyAlbumsView(onCreateClick: () -> Unit) {
+private fun EmptyAlbumsView(
+    onCreateClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -669,19 +801,34 @@ private fun EmptyAlbumsView(onCreateClick: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Crea tu primera acta de baja con el formato institucional, registra fotos con escaneo automático de serie y exporta a Word y Excel.",
+            text = "Crea tu primera acta de baja con el formato institucional o importa un álbum en proceso en Word (.docx) o Excel (.xlsx) para continuar desde el último elemento.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(22.dp))
         Button(
             onClick = onCreateClick,
-            modifier = Modifier.height(50.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.Filled.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Crear Primera Acta de Baja")
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onImportClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("empty_import_album_button"),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Filled.UploadFile, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Importar en proceso (.docx / .xlsx)")
         }
     }
 }

@@ -7,6 +7,7 @@ import com.example.data.model.AlbumStatus
 import com.example.data.model.AssetItem
 import com.example.data.model.ConditionState
 import com.example.data.model.SecureWipeMethod
+import com.example.export.ImportedAssetDraft
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -481,6 +482,87 @@ class AlbumRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importItemsBatch(
+        albumId: String,
+        startingOrderIndex: Long,
+        currentTotalCount: Long,
+        drafts: List<ImportedAssetDraft>,
+        onProgress: (uploaded: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<Int> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/albums/$albumId/items"
+        return try {
+            val uid = requireUserId()
+            require(albumId.isNotBlank()) { "ID de álbum inválido." }
+            if (drafts.isEmpty()) return Result.success(0)
+
+            val albumRef = albumsCollection(uid).document(albumId)
+            var nextOrder = startingOrderIndex.coerceAtLeast(1L)
+            var uploaded = 0
+
+            // Chunk into batches of 15 items to stay comfortably below Firestore's 10MB batch limit
+            for (chunk in drafts.chunked(15)) {
+                val batch = db.batch()
+                for (draft in chunk) {
+                    val order = nextOrder.coerceIn(1L, 10000L)
+                    nextOrder++
+                    val itemRef = itemsCollection(uid, albumId).document()
+                    docPath = itemRef.path
+
+                    val cleanName = draft.assetName.trim().uppercase()
+                        .ifBlank { "ELEMENTO SIN DENOMINACIÓN" }
+                        .take(200)
+                    val cleanSerial = draft.serialNumber.trim().uppercase()
+                        .ifBlank { "S/N-$order" }
+                        .take(120)
+
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "albumId" to albumId,
+                        "orderIndex" to order,
+                        "fixedAssetCode" to draft.fixedAssetCode.trim().uppercase().take(60),
+                        "assetName" to cleanName,
+                        "accessoriesDescription" to draft.accessoriesDescription.trim().take(300),
+                        "serialNumber" to cleanSerial,
+                        "inventoryPlate" to draft.inventoryPlate.trim().uppercase().take(100),
+                        "brandModel" to draft.brandModel.trim().take(150),
+                        "acquisitionValue" to draft.acquisitionValue.coerceIn(0.0, 10_000_000_000.0),
+                        "bookValue" to draft.bookValue.coerceIn(0.0, 10_000_000_000.0),
+                        "costCenter" to draft.costCenter.trim().uppercase().take(100),
+                        "conditionState" to draft.conditionState.name,
+                        "secureWipeMethod" to SecureWipeMethod.NO_APLICA.name,
+                        "storageMediumSerial" to "",
+                        "observations" to draft.observations.trim().take(600),
+                        "inventoryPhotoLocalPath" to draft.inventoryPhotoLocalPath.take(500),
+                        "assetPhotoLocalPath" to draft.assetPhotoLocalPath.take(500),
+                        "inventoryPhotoBase64" to draft.inventoryPhotoBase64.take(300000),
+                        "assetPhotoBase64" to draft.assetPhotoBase64.take(300000),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    batch.set(itemRef, payload)
+                }
+                batch.commit().await()
+                uploaded += chunk.size
+                onProgress(uploaded, drafts.size)
+            }
+
+            docPath = albumRef.path
+            albumRef.update(
+                mapOf(
+                    "itemCount" to (currentTotalCount + uploaded.toLong()).coerceIn(0L, 10000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(uploaded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
